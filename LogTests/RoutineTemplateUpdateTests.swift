@@ -1656,6 +1656,131 @@ final class RoutineTemplateUpdateTests: SwiftDataTestHarness {
         XCTAssertEqual(re2.prescription?.sets, 5)
     }
 
+    // ==================================================
+    // MARK: - Slot resolution (predicate-free)
+    // ==================================================
+    //
+    // `apply` resolves slots by `persistentModelID` in memory. A
+    // `#Predicate { $0.id == id }` on `RoutineExercise` (no stored `id`)
+    // trapped in optimized builds on device; Debug test runs cannot show that
+    // trap, so these pin the resolution behavior the fix must keep.
+
+    /// A second routine whose only slot also uses `exercise`, so a lookup
+    /// that matched on exercise rather than slot identity would be caught.
+    private func otherRoutine(using exercise: Exercise) -> (Routine, RoutineExercise) {
+        let re = RoutineExercise(exercise: exercise, order: 0, setTemplates: [])
+        context.insert(re)
+        let p = SlotPrescription(
+            sets: 3, repMin: 10, repMax: 12,
+            restSecondsBetweenSets: 60, restSecondsAfterExercise: 90)
+        context.insert(p)
+        re.prescription = p
+        let block = RoutineBlock(order: 0, exercises: [re])
+        context.insert(block)
+        let r = Routine(name: "Upper B", blocks: [block])
+        context.insert(r)
+        try? context.save()
+        return (r, re)
+    }
+
+    func testReplacementResolvesTheRightSlotAmongSeveralRoutines() throws {
+        let f = fixture()
+        let (other, otherSlot) = otherRoutine(using: f.a)
+        let fixtureBefore = dump(f.slot)
+
+        var s = try start(other)
+        switchSlot(&s, from: f.a, to: f.b, via: .keepCurrentPlan)
+        try finish(s, applySwaps: true)
+
+        XCTAssertEqual(otherSlot.exercise?.id, f.b.id, "the switched slot is promoted")
+        XCTAssertEqual(
+            otherSlot.prescription?.slotAlternatives.map(\.exerciseID), [f.a.id],
+            "A is demoted into the switched slot's alternatives")
+        XCTAssertEqual(f.slot.exercise?.id, f.a.id, "the other routine's slot is untouched")
+        XCTAssertEqual(dump(f.slot), fixtureBefore)
+        XCTAssertFalse(context.hasChanges, "saved once")
+    }
+
+    func testPlanOnlyRowOnAnUnswitchedSlotResolvesAmongSeveralRoutines() throws {
+        let f = fixture()
+        let (other, otherSlot) = otherRoutine(using: f.a)
+        let fixtureBefore = dump(f.slot)
+
+        var s = try start(other)
+        s.plan.sets = 5
+        try finish(s, applySwaps: false, applyPlanEdits: true, hasPlanEdits: true)
+
+        XCTAssertEqual(otherSlot.prescription?.sets, 5)
+        XCTAssertEqual(otherSlot.exercise?.id, f.a.id)
+        XCTAssertEqual(dump(f.slot), fixtureBefore)
+        XCTAssertFalse(context.hasChanges, "saved once")
+    }
+
+    func testADeletedSlotIsSkippedWithoutWritingOrThrowing() throws {
+        let f = fixture()
+        let (other, otherSlot) = otherRoutine(using: f.a)
+        let fixtureBefore = dump(f.slot)
+        var s = try start(other)
+        switchSlot(&s, from: f.a, to: f.b, via: .keepCurrentPlan)
+        s.plan.sets = 9
+        let exercisesBefore = try context.fetchCount(FetchDescriptor<Exercise>())
+
+        context.delete(otherSlot)
+        try context.save()
+
+        XCTAssertNoThrow(
+            try finish(s, applySwaps: true, applyPlanEdits: true, hasPlanEdits: true))
+        XCTAssertFalse(context.hasChanges, "nothing written for a missing slot")
+        XCTAssertEqual(dump(f.slot), fixtureBefore)
+        XCTAssertEqual(f.slot.exercise?.id, f.a.id)
+        XCTAssertEqual(
+            try context.fetchCount(FetchDescriptor<Exercise>()), exercisesBefore)
+    }
+
+    func testAnUnsavedDeletionIsAlsoTreatedAsMissing() throws {
+        let f = fixture()
+        let (other, otherSlot) = otherRoutine(using: f.a)
+        var s = try start(other)
+        s.plan.sets = 9
+
+        context.delete(otherSlot)   // pending, not saved
+
+        XCTAssertNoThrow(
+            try finish(s, applySwaps: false, applyPlanEdits: true, hasPlanEdits: true))
+        XCTAssertEqual(f.slot.prescription?.sets, 4, "no other slot picks up the edit")
+    }
+
+    func testASlotWhoseExerciseNoLongerMatchesIsSkipped() throws {
+        let f = fixture()
+        let (other, otherSlot) = otherRoutine(using: f.a)
+        var s = try start(other)
+        switchSlot(&s, from: f.a, to: f.b, via: .keepCurrentPlan)
+
+        // The routine changed under the session (it is locked in the app, so
+        // this is the defensive guard): the slot is no longer A.
+        let x = exercise("Cable Fly")
+        otherSlot.exercise = x
+        try context.save()
+        let before = SlotPlanBundle.capture(from: otherSlot)
+
+        try finish(s, applySwaps: true)
+
+        XCTAssertEqual(otherSlot.exercise?.id, x.id, "never demotes the wrong exercise")
+        XCTAssertEqual(SlotPlanBundle.capture(from: otherSlot), before)
+        XCTAssertFalse(context.hasChanges)
+    }
+
+    func testRoutineExercisesByIDIndexesEveryLiveSlot() throws {
+        let f = fixture()
+        let (_, otherSlot) = otherRoutine(using: f.a)
+        let index = try RoutineTemplateUpdate.routineExercisesByID(in: context)
+
+        XCTAssertTrue(index[f.slot.persistentModelID] === f.slot)
+        XCTAssertTrue(index[otherSlot.persistentModelID] === otherSlot)
+        XCTAssertEqual(
+            index.count, try context.fetchCount(FetchDescriptor<RoutineExercise>()))
+    }
+
 }
 
 private extension SessionPlan {
