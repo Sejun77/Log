@@ -678,6 +678,7 @@ enum RoutineTemplateUpdate {
         }
 
         // 1) Resolve.
+        let slots = try routineExercisesByID(in: ctx)
         var work: [Work] = []
         for request in requests {
             let id = request.routineExerciseID
@@ -693,7 +694,7 @@ enum RoutineTemplateUpdate {
             if request.isSwitched {
                 guard replace || session != nil else { continue }
                 guard
-                    let slot = try routineExercise(id, in: ctx),
+                    let slot = slots[id],
                     // Write only against the exercise the session started
                     // with. The routine is locked during a workout, so this
                     // holds; if it ever does not, demoting whatever is there
@@ -710,7 +711,7 @@ enum RoutineTemplateUpdate {
                     work.append(.saveSwitchedPlan(slot, switched, request, session))
                 }
             } else if let session,
-                let slot = try routineExercise(id, in: ctx)
+                let slot = slots[id]
             {
                 work.append(.edit(slot, session, request.sessionBaseline))
             }
@@ -778,12 +779,22 @@ enum RoutineTemplateUpdate {
         try ctx.save()
     }
 
-    private static func routineExercise(
-        _ id: PersistentIdentifier, in ctx: ModelContext
-    ) throws -> RoutineExercise? {
-        let descriptor = FetchDescriptor<RoutineExercise>(
-            predicate: #Predicate { $0.id == id })
-        return try ctx.fetch(descriptor).first
+    /// Every live routine slot, keyed by `persistentModelID`.
+    ///
+    /// Predicate-free on purpose. `RoutineExercise` has no stored `id`, so a
+    /// `#Predicate { $0.id == id }` filters on the computed
+    /// `persistentModelID`, and SwiftData traps translating that key path in
+    /// optimized builds (`DataUtilities.swift: Couldn't find
+    /// \RoutineExercise.<computed (PersistentIdentifier)>`), which crashed
+    /// Save Selected Changes on device. Same pattern as
+    /// `Routine.liveSlotIDs(in:)`. One fetch serves every request.
+    static func routineExercisesByID(
+        in ctx: ModelContext
+    ) throws -> [PersistentIdentifier: RoutineExercise] {
+        let all = try ctx.fetch(FetchDescriptor<RoutineExercise>())
+        return Dictionary(
+            all.map { ($0.persistentModelID, $0) },
+            uniquingKeysWith: { first, _ in first })
     }
 
     private static func exercise(
