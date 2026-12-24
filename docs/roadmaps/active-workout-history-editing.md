@@ -1,6 +1,6 @@
 # Log — Active Workout and History Editing Roadmap
 
-**Status:** P0 and P0.1 merged into `main` (merge `57e171f`), P1 merged (merge `c14d786`), 2026-12-24; P2 and P2.1 implemented and verified on branch `feature/p2-session-prescriptions` (not merged).  
+**Status:** P0 and P0.1 merged into `main` (merge `57e171f`), P1 merged (merge `c14d786`), 2026-12-24; P2 and P2.1 merged (merge `68a3cb0`), 2026-12-24. P3 not started (branch `feature/p3-history-snapshots`).  
 **Last consolidated:** 2026-12-24  
 **Source:** User-approved product decisions and Claude's read-only architecture audit.  
 **Purpose:** Durable source of truth for implementation, independent of chat context.
@@ -159,7 +159,7 @@ Checklist values indicate completion only when implementation and appropriate ve
 | P0 | Done, merged | `6d62e2c`, merged in `57e171f` | 2026-12-24: focused Debug tests on iPhone 17 / iOS 26.5 — `HistoryPersistenceTests` 10, `HistoryRefreshProbeTests` 3, `WorkoutLifecycleServiceTests` 17, plus callers `SessionNotesCommitTests` 10, `WorkoutExitNavigationTests` 12, `WorkoutExitFailureTests` 3, `RoutineTemplateUpdateTests` 68: all pass. Debug and Release Simulator builds succeed. | See P0 notes below |
 | P0.1 | Done, merged | `2e949a3`, merged in `57e171f` | 2026-12-24: `EndActiveSessionTests` 5 (new), `HistoryPersistenceTests` 10, `HistoryRefreshProbeTests` 3, `WorkoutLifecycleServiceTests` 17, `SessionNotesCommitTests` 10: all pass. Simulator UI checks passed (see notes). Debug and Release Simulator builds succeed. | See P0.1 notes below |
 | P1 | Done, merged | `e34cce4` (+ report `3efc717`), merged in `c14d786` | 2026-12-24: `HistorySchemaCompatibilityTests` 10 (new) pass in Debug; with the Swift optimizer (`-O`, whole module) `HistorySchemaCompatibilityTests`, `WorkoutItemGroupingTests`, `WorkoutResumeServiceTests`, `WorkoutSummaryTests` and the rehearsal: 55 pass. Migration rehearsal on disposable copies of backup `LogContainer_2026_12_24_1009`: identical before/after. Debug and Release Simulator builds succeed. | See P1 notes below |
-| P2 | Done (unmerged) | `feature/p2-session-prescriptions`: P2 `0a6a775`, P2.1 reliability commit | 2026-12-24: `SessionPrescriptionTests` 15 (new) plus 15 related classes (switch, resume, session plan, alternatives, routine update, lifecycle): 412 tests pass in Debug. With `-O` (whole module): 114 tests pass. Debug and Release Simulator builds succeed. Simulator start/resume check passed (see notes). P2.1: `SessionPrescriptionTests` 23 (8 new); 18 classes, 489 tests pass in Debug; 80 tests pass with `-O`; Debug and Release builds succeed. | See P2 and P2.1 notes below |
+| P2 | Merged | P2 `0a6a775`, P2.1 `958f725`; merge `68a3cb0` (pushed) | 2026-12-24: `SessionPrescriptionTests` 15 (new) plus 15 related classes (switch, resume, session plan, alternatives, routine update, lifecycle): 412 tests pass in Debug. With `-O` (whole module): 114 tests pass. Debug and Release Simulator builds succeed. Simulator start/resume check passed (see notes). P2.1: `SessionPrescriptionTests` 23 (8 new); 18 classes, 489 tests pass in Debug; 80 tests pass with `-O`; Debug and Release builds succeed. | See P2 and P2.1 notes below |
 | P3 | Not started | — | — | |
 | P4 | Not started | — | — | |
 | P5 | Not started | — | — | |
@@ -249,6 +249,8 @@ Checklist values indicate completion only when implementation and appropriate ve
   - Device-level verification awaits an approved install.
 
 ### P2.1 notes: persistence reliability (2026-12-24)
+
+- **Merge:** merged into `main` with `--no-ff` as `68a3cb0` (P2 `0a6a775`, P2.1 `958f725`, base `77dc1a9`) and pushed 2026-12-24. The merged tree is identical to the tested `958f725`, so tests were not re-run. Not installed on any device; the banner/alert and the Routine Editor finish path remain as noted below.
 
 - **Writers of `AppState.sessionPlansJSON`:** `persistSessionPlans` (start freeze or legacy freeze on resume, Edit Plan dismissal, after a switch, and now Retry / backgrounding / before Save & Exit and Finish) and `WorkoutLifecycleService.clearActiveAppState` (successful Finish or Discard, which clear it by design). Restoration only reads. Set logging never writes it.
 - **Typed failures:** `SessionPrescription.PersistError` is `.encoding` (nothing written; recurs until the plans change) or `.save` (the JSON stays pending in the context, and a retry or any later save may store it).
