@@ -160,7 +160,7 @@ Checklist values indicate completion only when implementation and appropriate ve
 | P0.1 | Done, merged | `2e949a3`, merged in `57e171f` | 2026-12-24: `EndActiveSessionTests` 5 (new), `HistoryPersistenceTests` 10, `HistoryRefreshProbeTests` 3, `WorkoutLifecycleServiceTests` 17, `SessionNotesCommitTests` 10: all pass. Simulator UI checks passed (see notes). Debug and Release Simulator builds succeed. | See P0.1 notes below |
 | P1 | Done, merged | `e34cce4` (+ report `3efc717`), merged in `c14d786` | 2026-12-24: `HistorySchemaCompatibilityTests` 10 (new) pass in Debug; with the Swift optimizer (`-O`, whole module) `HistorySchemaCompatibilityTests`, `WorkoutItemGroupingTests`, `WorkoutResumeServiceTests`, `WorkoutSummaryTests` and the rehearsal: 55 pass. Migration rehearsal on disposable copies of backup `LogContainer_2026_12_24_1009`: identical before/after. Debug and Release Simulator builds succeed. | See P1 notes below |
 | P2 | Merged | P2 `0a6a775`, P2.1 `958f725`; merge `68a3cb0` (pushed) | 2026-12-24: `SessionPrescriptionTests` 15 (new) plus 15 related classes (switch, resume, session plan, alternatives, routine update, lifecycle): 412 tests pass in Debug. With `-O` (whole module): 114 tests pass. Debug and Release Simulator builds succeed. Simulator start/resume check passed (see notes). P2.1: `SessionPrescriptionTests` 23 (8 new); 18 classes, 489 tests pass in Debug; 80 tests pass with `-O`; Debug and Release builds succeed. | See P2 and P2.1 notes below |
-| P3 | Done (unmerged) | `feature/p3-history-snapshots`, P3 commit | 2026-12-24: `WorkoutFinalizerTests` 14 (new) plus 34 related classes (lifecycle, History, summary, grouping, analytics, prefill, CSV, switch, resume, session plans, localization): 782 tests pass in Debug. With `-O` (whole module), 10 classes: 138 pass. Debug and Release Simulator builds succeed. | See P3 notes below |
+| P3 | Done (unmerged) | `feature/p3-history-snapshots`: `70207cd` + presentation fix | 2026-12-24: `WorkoutFinalizerTests` 14 (new) plus 34 related classes (lifecycle, History, summary, grouping, analytics, prefill, CSV, switch, resume, session plans, localization): 782 tests pass in Debug. With `-O` (whole module), 10 classes: 138 pass. Debug and Release Simulator builds succeed. Presentation fix: `HistoryItemStatusLabelTests` 6 (new) with 6 related classes, 183 pass in Debug; 20 pass with `-O`; both builds succeed. | See P3 notes below |
 | P4 | Not started | — | — | |
 | P5 | Not started | — | — | |
 | P6 | Not started | — | — | |
@@ -292,7 +292,7 @@ Checklist values indicate completion only when implementation and appropriate ve
   - No other path sets `completedAt`. Save & Exit and Discard don't finish. `RootTabView.checkForActiveSession` and the `BootstrapRoot` reset only clear a stale pointer. CSV import and the Debug UI-test fixtures create records, they don't finish sessions.
 - **Readers:**
   - `WorkoutSummary.exerciseCount` excludes `skipped` items; legacy items (nil status) count as before, a legacy empty item included.
-  - History shows "Skipped" (en/ko) for a skipped item instead of "No sets logged".
+  - History shows "Skipped" (en/ko) for a skipped item instead of "No sets logged", and "Partially Completed" (en/ko, 일부 완료) above a partial item's sets; completed and legacy items read as before (`HistoryItemStatusLabel`, `HistoryItemStatusLabelTests` 6).
   - The progress chart's earliest date ignores skipped items.
   - Unaffected because they read sets: analytics, chart points, PRs, prefill (skips workouts without working sets for the exercise), CSV export.
 - **Tests (new `WorkoutFinalizerTests`, 14):**
@@ -309,7 +309,6 @@ Checklist values indicate completion only when implementation and appropriate ve
   - summary counts.
 - **Risks / follow-ups:**
   - **History UI:** the "Skipped" label wasn't checked on screen (no Simulator UI run).
-  - **Partial status:** History doesn't show partial status yet (optional per §4 Deferred).
   - **Re-logging:** a set's timestamp is updated when it is re-logged, so the sequence reflects the latest logging, not the first.
   - **Deleted exercise:** an exercise deleted mid-workout that was never logged gets no item (nothing to attach it to).
   - **Edit Plan open:** a Routine Editor finish while the Active Workout screen still has an open, unsaved Edit Plan sheet isn't reachable in the current navigation: the screen must be left first, and Save & Exit commits or blocks.
