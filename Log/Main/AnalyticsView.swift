@@ -49,6 +49,7 @@ struct AnalyticsView: View {
     @State private var strengthPoints: [StrengthAnalytics.SeriesPoint] = []
     @State private var volumePoints: [StrengthAnalytics.VolumePoint] = []
     @State private var summary = StrengthAnalytics.analyze(strength: [], volume: [])
+    @ObservedObject private var historyRevision = HistoryRevision.shared
 
     private var unit: String { Units.weightIsKg ? "kg" : "lb" }
 
@@ -80,6 +81,8 @@ struct AnalyticsView: View {
         .onChange(of: dataSource) { recompute() }
         .onChange(of: realSelection) { recompute() }
         .onChange(of: workouts) { recompute() }
+        // In-place edits leave `workouts` equal; see `HistoryRevision`.
+        .onChange(of: historyRevision.value) { recompute() }
     }
 
     // MARK: - Recompute

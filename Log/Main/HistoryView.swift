@@ -188,6 +188,8 @@ struct HistoryView: View {
     @State private var toDelete: Workout?
     @State private var showConfirmDelete = false
     @State private var showActiveDeleteWarning = false
+    @State private var showDeleteFailed = false
+    @ObservedObject private var historyRevision = HistoryRevision.shared
 
     @ViewBuilder
     private func presetButton(_ title: String, preset: StartDatePreset)
@@ -299,12 +301,22 @@ struct HistoryView: View {
                 Button("Cancel", role: .cancel) {}
                 Button("Delete", role: .destructive) {
                     if let w = toDelete {
-                        withAnimation {
-                            ctx.delete(w)
-                            try? ctx.save()
-                        }
-                        AppHaptics.play(.destructiveConfirmed)
                         toDelete = nil
+                        let outcome = withAnimation {
+                            HistoryWorkoutDeletion.delete(
+                                w, activeWorkoutID: activeGuard.activeWorkoutID,
+                                in: ctx)
+                        }
+                        switch outcome {
+                        case .deleted:
+                            AppHaptics.play(.destructiveConfirmed)
+                        case .blockedActive:
+                            showActiveDeleteWarning = true
+                            AppHaptics.play(.actionRejected)
+                        case .failed:
+                            showDeleteFailed = true
+                            AppHaptics.play(.actionRejected)
+                        }
                     }
                 }
             } message: {
@@ -319,6 +331,11 @@ struct HistoryView: View {
                 Button("OK", role: .cancel) {}
             } message: {
                 Text("End the current workout first, then try again.")
+            }
+            .alert("Couldn’t Delete Workout", isPresented: $showDeleteFailed) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("The workout wasn’t deleted. Please try again.")
             }
         }
     }
@@ -342,6 +359,13 @@ struct HistoryView: View {
                 // type for why a read-only `MultiDatePicker` isn't available.
                 WorkoutDaysCalendar(days: workoutDays)
                     .onChange(of: workouts, initial: true) { _, _ in
+                        workoutDays = workoutDayComponents(
+                            for: workouts.map(\.date)
+                        )
+                    }
+                    // In-place edits (a changed date) leave `workouts` equal;
+                    // see `HistoryRevision`.
+                    .onChange(of: historyRevision.value) { _, _ in
                         workoutDays = workoutDayComponents(
                             for: workouts.map(\.date)
                         )
@@ -1183,6 +1207,7 @@ private struct ProgressChart: View {
     }
 
     @State private var points: [Point] = []
+    @ObservedObject private var historyRevision = HistoryRevision.shared
 
     var body: some View {
         Chart {
@@ -1258,6 +1283,9 @@ private struct ProgressChart: View {
             }
         }
         .onChange(of: workouts) { computePoints() }
+        // In-place edits (logged sets, a completion) leave `workouts` equal;
+        // see `HistoryRevision`.
+        .onChange(of: historyRevision.value) { computePoints() }
         .onChange(of: metric) { computePoints() }
         .onChange(of: startDate) { computePoints() }
         // Settings km ↔ mi re-plots the cardio series in the new unit. The

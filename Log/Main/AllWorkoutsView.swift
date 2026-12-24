@@ -29,6 +29,7 @@ struct AllWorkoutsView: View {
     @State private var toDelete: Workout?
     @State private var showConfirmDelete = false
     @State private var showActiveDeleteWarning = false
+    @State private var showDeleteFailed = false
 
     var body: some View {
         // The resolver is built once per render. Summaries are not: each one
@@ -68,12 +69,22 @@ struct AllWorkoutsView: View {
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) {
                 if let w = toDelete {
-                    withAnimation {
-                        ctx.delete(w)
-                        try? ctx.save()
-                    }
-                    AppHaptics.play(.destructiveConfirmed)
                     toDelete = nil
+                    let outcome = withAnimation {
+                        HistoryWorkoutDeletion.delete(
+                            w, activeWorkoutID: activeGuard.activeWorkoutID,
+                            in: ctx)
+                    }
+                    switch outcome {
+                    case .deleted:
+                        AppHaptics.play(.destructiveConfirmed)
+                    case .blockedActive:
+                        showActiveDeleteWarning = true
+                        AppHaptics.play(.actionRejected)
+                    case .failed:
+                        showDeleteFailed = true
+                        AppHaptics.play(.actionRejected)
+                    }
                 }
             }
         } message: {
@@ -86,6 +97,11 @@ struct AllWorkoutsView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text("End the current workout first, then try again.")
+        }
+        .alert("Couldn’t Delete Workout", isPresented: $showDeleteFailed) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("The workout wasn’t deleted. Please try again.")
         }
     }
 }
