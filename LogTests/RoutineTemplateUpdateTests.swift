@@ -226,7 +226,8 @@ final class RoutineTemplateUpdateTests: SwiftDataTestHarness {
     /// plan-changes row.
     private func finish(
         _ s: Session, applySwaps: Bool, applyPlanEdits: Bool = false,
-        hasPlanEdits: Bool = false
+        hasPlanEdits: Bool = false,
+        save: ModelContextSave.Save = ModelContextSave.live
     ) throws {
         let request = RoutineTemplateUpdate.SlotRequest(
             planExercise: s.planEx, sessionPlan: s.plan,
@@ -234,7 +235,7 @@ final class RoutineTemplateUpdateTests: SwiftDataTestHarness {
         let selected = RoutineTemplateUpdate.pendingChanges(for: [request])
             .filter { $0.kind == .replacement ? applySwaps : applyPlanEdits }
         try RoutineTemplateUpdate.apply(
-            [request], selected: Set(selected), in: context)
+            [request], selected: Set(selected), in: context, save: save)
     }
 
     // MARK: - Model-level plan dump (independent of the bundle conversions)
@@ -1781,6 +1782,106 @@ final class RoutineTemplateUpdateTests: SwiftDataTestHarness {
             index.count, try context.fetchCount(FetchDescriptor<RoutineExercise>()))
     }
 
+
+    // MARK: - Save failures (forced through the injected save)
+    // ==================================================
+    //
+    // A failed save inside `apply` must leave the routine exactly as it was,
+    // in memory as well as on disk, so the finish that follows (or autosave)
+    // cannot write half of it, and "routine not updated" is true.
+
+    private func persistedSlot(_ slot: RoutineExercise) throws -> RoutineExercise? {
+        try persisted(RoutineExercise.self)
+            .first { $0.persistentModelID == slot.persistentModelID }
+    }
+
+    func testAFailedSaveRollsBackTheWholeRoutineChange() throws {
+        let f = fixture()
+        let before = dump(f.slot)
+        var s = try start(f.routine)
+        switchSlot(&s, from: f.a, to: f.b, via: .keepCurrentPlan)
+        s.plan.sets = 6
+        XCTAssertFalse(context.hasChanges, "precondition: clean context")
+
+        XCTAssertThrowsError(try finish(
+            s, applySwaps: true, applyPlanEdits: true, hasPlanEdits: true,
+            save: ScriptedSave(failOn: [1]).save))
+
+        XCTAssertEqual(f.slot.exercise?.id, f.a.id, "no promotion in memory")
+        XCTAssertEqual(dump(f.slot), before, "plan and alternatives unchanged")
+        XCTAssertFalse(context.hasChanges, "nothing left for a later save")
+        XCTAssertEqual(try persistedSlot(f.slot)?.exercise?.id, f.a.id)
+
+        // The workout's own finish save runs next on the same context.
+        try context.save()
+        XCTAssertEqual(try persistedSlot(f.slot)?.exercise?.id, f.a.id)
+        XCTAssertEqual(dump(try XCTUnwrap(persistedSlot(f.slot))), before)
+    }
+
+    func testARoutineChangeSucceedsOnRetryAfterAFailedSave() throws {
+        let f = fixture()
+        var s = try start(f.routine)
+        switchSlot(&s, from: f.a, to: f.b, via: .keepCurrentPlan)
+        XCTAssertThrowsError(try finish(
+            s, applySwaps: true, save: ScriptedSave(failOn: [1]).save))
+
+        try finish(s, applySwaps: true)
+
+        XCTAssertEqual(try persistedSlot(f.slot)?.exercise?.id, f.b.id)
+        XCTAssertTrue(
+            f.slot.prescription?.slotAlternatives.contains {
+                $0.exerciseID == f.a.id } ?? false,
+            "A demoted into the alternatives")
+        XCTAssertFalse(context.hasChanges)
+    }
+
+    /// As in the app: the context saving the routine change has not loaded
+    /// the slot's plan objects beforehand, and the change deletes some (the
+    /// old warm-up scheme, techniques, set templates). `rollback()` traps in
+    /// SwiftData on deleted objects a context never loaded.
+    func testAFailedSaveInAContextThatNeverLoadedThePlanRollsBack() throws {
+        let f = fixture()
+        let before = dump(f.slot)
+        var s = try start(f.routine)
+        switchSlot(&s, from: f.a, to: f.b, via: .useAlternative(
+            try XCTUnwrap(s.plan.alternatives.first { $0.exerciseID == f.b.id })))
+        s.plan.sets = 6
+
+        let fresh = ModelContext(container)
+        let request = RoutineTemplateUpdate.SlotRequest(
+            planExercise: s.planEx, sessionPlan: s.plan, hasPlanEdits: true)
+        let selected = Set(RoutineTemplateUpdate.pendingChanges(for: [request]))
+
+        XCTAssertThrowsError(try RoutineTemplateUpdate.apply(
+            [request], selected: selected, in: fresh,
+            save: ScriptedSave(failOn: [1]).save))
+
+        XCTAssertFalse(fresh.hasChanges)
+        let slot = try XCTUnwrap(
+            fresh.fetch(FetchDescriptor<RoutineExercise>())
+                .first { $0.persistentModelID == f.slot.persistentModelID })
+        XCTAssertEqual(slot.exercise?.id, f.a.id)
+        XCTAssertEqual(dump(slot), before)
+        XCTAssertEqual(dump(try XCTUnwrap(persistedSlot(f.slot))), before)
+    }
+
+    func testAFailedRoutineSaveKeepsUnrelatedPendingEdits() throws {
+        let f = fixture()
+        let before = dump(f.slot)
+        var s = try start(f.routine)
+        switchSlot(&s, from: f.a, to: f.b, via: .keepCurrentPlan)
+        f.routine.notes = "unrelated edit"
+
+        XCTAssertThrowsError(try finish(
+            s, applySwaps: true, save: ScriptedSave(failOn: [2]).save))
+
+        XCTAssertEqual(f.routine.notes, "unrelated edit")
+        XCTAssertEqual(
+            try persisted(Routine.self).first { $0.id == f.routine.id }?.notes,
+            "unrelated edit")
+        XCTAssertEqual(f.slot.exercise?.id, f.a.id)
+        XCTAssertEqual(dump(f.slot), before)
+    }
 }
 
 private extension SessionPlan {

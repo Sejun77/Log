@@ -4,6 +4,86 @@
     "" : {
 
     },
+    "Couldn’t Discard Workout" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "운동을 삭제하지 못했습니다"
+          }
+        }
+      }
+    },
+    "Couldn’t Finish Workout" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "운동을 완료하지 못했습니다"
+          }
+        }
+      }
+    },
+    "Couldn’t Save Workout" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "운동을 저장하지 못했습니다"
+          }
+        }
+      }
+    },
+    "Routine Not Updated" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "루틴이 업데이트되지 않았습니다"
+          }
+        }
+      }
+    },
+    "The workout wasn’t deleted. You’re still in the workout, so you can try again." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "운동이 삭제되지 않았습니다. 운동은 계속 진행 중이니 다시 시도해 주세요."
+          }
+        }
+      }
+    },
+    "The workout wasn’t saved to History. You’re still in the workout with your logged sets, so you can try again." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "운동이 기록에 저장되지 않았습니다. 기록한 세트는 그대로 남아 있으니 다시 시도해 주세요."
+          }
+        }
+      }
+    },
+    "Your latest changes couldn’t be saved. You’re still in the workout, so you can try again." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "최근 변경 사항을 저장하지 못했습니다. 운동은 계속 진행 중이니 다시 시도해 주세요."
+          }
+        }
+      }
+    },
+    "Your workout was saved to History, but the routine changes couldn’t be saved. The routine is unchanged." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "운동은 기록에 저장되었지만 루틴 변경 사항은 저장하지 못했습니다. 루틴은 변경되지 않았습니다."
+          }
+        }
+      }
+    },
     "—" : {
 
     },

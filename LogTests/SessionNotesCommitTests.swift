@@ -78,7 +78,7 @@ final class SessionNotesCommitTests: SwiftDataTestHarness {
 
         // The exact order `ActiveWorkoutView`'s Save & Exit button now uses.
         draft.commit { applySessionNotesCommit($0, to: w) }
-        WorkoutLifecycleService.saveAndExit(in: context)
+        try WorkoutLifecycleService.saveAndExit(in: context)
 
         XCTAssertEqual(try reload(id)?.notes, "final")
         XCTAssertNil(
@@ -95,7 +95,7 @@ final class SessionNotesCommitTests: SwiftDataTestHarness {
         draft.seed(from: w.notes ?? "")
         draft.stage("half way through")
         draft.commit { applySessionNotesCommit($0, to: w) }
-        WorkoutLifecycleService.saveAndExit(in: context)
+        try WorkoutLifecycleService.saveAndExit(in: context)
 
         // Re-entering seeds a fresh editor from the stored value.
         let resumed = try XCTUnwrap(reload(id))
@@ -122,7 +122,7 @@ final class SessionNotesCommitTests: SwiftDataTestHarness {
 
         // The order `finishWorkout` now uses.
         draft.commit { applySessionNotesCommit($0, to: w) }
-        WorkoutLifecycleService.finish(
+        try WorkoutLifecycleService.finish(
             workout: w, appState: appState, in: context)
 
         let finished = try XCTUnwrap(reload(id))
@@ -143,7 +143,7 @@ final class SessionNotesCommitTests: SwiftDataTestHarness {
         draft.stage("")
 
         draft.commit { applySessionNotesCommit($0, to: w) }
-        WorkoutLifecycleService.finish(
+        try WorkoutLifecycleService.finish(
             workout: w, appState: appState, in: context)
 
         XCTAssertNil(try reload(id)?.notes)

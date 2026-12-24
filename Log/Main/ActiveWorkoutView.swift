@@ -95,6 +95,10 @@ struct ActiveWorkoutView: View {
     /// the per-second rest-timer toolbar tick), the pop was intermittently
     /// dropped and the first confirm tap appeared to do nothing.
     @State private var pendingFinish: FinishRequest? = nil
+    /// A lifecycle exit whose save failed (stay in the workout), or a finish
+    /// whose routine changes failed (leave on acknowledge). See
+    /// `WorkoutExitFailure`.
+    @State private var exitFailure: WorkoutExitFailure? = nil
     /// The Save Routine Changes sheet, when presented. Rebuilt — every row
     /// selected — each time Finish is reached with routine changes pending.
     @State private var routineChangesSheet: RoutineChangesPresentation? = nil
@@ -2639,15 +2643,29 @@ struct ActiveWorkoutView: View {
                     // left intact so the workout is resumable via both the
                     // in-memory `ActiveGuard` banner and the cold-restart
                     // `RootTabView.checkForActiveSession` flow.
-                    WorkoutLifecycleService.saveAndExit(in: ctx)
+                    do {
+                        try WorkoutLifecycleService.saveAndExit(in: ctx)
+                    } catch {
+                        // Not saved: stay. The pending edits remain in the
+                        // context for a retry; nothing is rolled back.
+                        reportExitFailure(.saveAndExit, error)
+                        return
+                    }
                     AppHaptics.play(.workoutSavedAndExited)
                     leave(.savedAndExited)
                 }
                 Button("Discard Workout", role: .destructive) {
                     let appState = BootstrapRoot.fetchOrCreateAppState(in: ctx)
-                    WorkoutLifecycleService.discard(
-                        workout: workout, appState: appState, in: ctx
-                    )
+                    do {
+                        try WorkoutLifecycleService.discard(
+                            workout: workout, appState: appState, in: ctx
+                        )
+                    } catch {
+                        // Rolled back: the workout still exists and is still
+                        // active. Stay in it; drafts and timers are untouched.
+                        reportExitFailure(.discard, error)
+                        return
+                    }
                     AppHaptics.play(.destructiveConfirmed)
                     unlockAndDismiss(.discarded)
                 }
@@ -2663,6 +2681,19 @@ struct ActiveWorkoutView: View {
                     routineChangesSheet: $routineChangesSheet,
                     pendingFinish: $pendingFinish,
                     finish: finishWorkout))
+            .alert(
+                Text(exitFailure?.title ?? ""),
+                isPresented: exitFailureIsPresented,
+                presenting: exitFailure
+            ) { failure in
+                Button("OK") {
+                    if let request = failure.finishOnAcknowledge {
+                        unlockAndDismiss(.finished(request))
+                    }
+                }
+            } message: { failure in
+                Text(failure.message)
+            }
             .onAppear {
                 Task {
                     await AppNotificationService.requestAuthorizationIfNeeded()
@@ -3069,18 +3100,53 @@ struct ActiveWorkoutView: View {
         let routineChangesSaved =
             changes.isEmpty ? false : saveRoutineChanges(changes)
 
-        // Mark the workout as completed and clear AppState in one call.
+        // Mark the workout as completed and clear AppState in one save.
         let appState = BootstrapRoot.fetchOrCreateAppState(in: ctx)
-        let completedAt = WorkoutLifecycleService.finish(
-            workout: workout, appState: appState, in: ctx
-        )
+        let completedAt: Date?
+        do {
+            completedAt = try WorkoutLifecycleService.finish(
+                workout: workout, appState: appState, in: ctx
+            )
+        } catch {
+            // Rolled back: the workout is still incomplete and still active,
+            // in memory and on disk. Stay in it — no success cue, and drafts,
+            // timers and the Live Activity are untouched. Routine changes
+            // saved above stay saved; a retry skips them (the slot no longer
+            // holds the session's original exercise).
+            reportExitFailure(.finish, error)
+            return
+        }
         // Felt only now, after the record exists — never on the Finish tap.
         AppHaptics.play(
             HapticPolicy.finishCue(
                 workoutRecorded: completedAt != nil,
                 routineChangesRequested: !changes.isEmpty,
                 routineChangesSaved: routineChangesSaved))
+        // The workout is finished either way; a routine-changes failure is
+        // shown first and the exit completes when it is acknowledged.
+        if let failure = WorkoutExitFailure.afterFinish(
+            request, routineChangesSaved: routineChangesSaved)
+        {
+            exitFailure = failure
+            return
+        }
         unlockAndDismiss(.finished(request))
+    }
+
+    /// Alert state for `exitFailure`. Dismissal clears it; the OK action
+    /// decides whether to leave (`WorkoutExitFailure.finishOnAcknowledge`).
+    private var exitFailureIsPresented: Binding<Bool> {
+        Binding(
+            get: { exitFailure != nil },
+            set: { if !$0 { exitFailure = nil } })
+    }
+
+    /// A required lifecycle save failed: never report success, stay in the
+    /// workout, and say so.
+    private func reportExitFailure(_ failure: WorkoutExitFailure, _ error: Error) {
+        print("[WorkoutLifecycle] \(failure.operation) failed:", error)
+        AppHaptics.play(.actionRejected)
+        exitFailure = failure
     }
 
     /// Write exactly the routine changes selected in the Save Routine Changes
@@ -3102,9 +3168,10 @@ struct ActiveWorkoutView: View {
             try RoutineTemplateUpdate.apply(requests, selected: changes, in: ctx)
             return true
         } catch {
-            // Nothing is mutated before the resolve phase succeeds, so a
-            // failure here leaves the routine as it was; the workout itself
-            // still finishes and is saved below.
+            // Resolve failures happen before any mutation, and a failed save
+            // is rolled back inside `apply`, so the routine is as it was in
+            // memory and on disk. The workout itself still finishes below,
+            // and the user is told the routine was not updated.
             print("[RoutineTemplateUpdate] apply failed:", error)
             return false
         }
