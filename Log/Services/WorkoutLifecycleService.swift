@@ -52,13 +52,15 @@ enum WorkoutLifecycleService {
     /// Throws when the save fails, after rolling back this call's mutations
     /// (see `ModelContextSave.atomically`): the workout is still incomplete and
     /// still active, in memory and on disk, so the caller can stay in it.
+    /// `history` moves forward only after the save succeeded.
     @discardableResult
     static func finish(
         workout: Workout?,
         appState: AppState?,
         in ctx: ModelContext,
         now: Date = Date(),
-        save: ModelContextSave.Save = ModelContextSave.live
+        save: ModelContextSave.Save = ModelContextSave.live,
+        history: HistoryRevision = .shared
     ) throws -> Date? {
         try ModelContextSave.atomically(
             in: ctx, save: save,
@@ -67,6 +69,7 @@ enum WorkoutLifecycleService {
             workout?.completedAt = now
             clearActiveAppState(appState)
         }
+        history.didPersistChange()
         return workout == nil ? nil : now
     }
 
@@ -80,11 +83,13 @@ enum WorkoutLifecycleService {
     ///
     /// Throws when the save fails, after rolling back the delete and the
     /// AppState clear: the workout still exists and is still active.
+    /// `history` moves forward only after the save succeeded.
     static func discard(
         workout: Workout?,
         appState: AppState?,
         in ctx: ModelContext,
-        save: ModelContextSave.Save = ModelContextSave.live
+        save: ModelContextSave.Save = ModelContextSave.live,
+        history: HistoryRevision = .shared
     ) throws {
         // The delete cascades to items, their set logs and prescription
         // snapshots. `rollback()` traps in SwiftData on cascaded objects this
@@ -109,6 +114,48 @@ enum WorkoutLifecycleService {
             }
             clearActiveAppState(appState)
         }
+        history.didPersistChange()
+    }
+
+    // MARK: - Delete from History
+
+    enum DeleteError: Error, Equatable {
+        /// The workout is the active session: it must be ended first.
+        case workoutIsActive
+    }
+
+    /// Deletes a workout from History, with its items, set logs and
+    /// prescription snapshots (the cascade), in one save.
+    ///
+    /// Refuses the active workout (`activeWorkoutID`), which only the
+    /// lifecycle exits may end. Throws when the save fails, after rolling the
+    /// delete back: the workout and everything under it still exist, in
+    /// memory and on disk. `history` moves forward only after success.
+    static func deleteFromHistory(
+        _ workout: Workout,
+        activeWorkoutID: UUID?,
+        in ctx: ModelContext,
+        save: ModelContextSave.Save = ModelContextSave.live,
+        history: HistoryRevision = .shared
+    ) throws {
+        guard workout.id != activeWorkoutID else {
+            throw DeleteError.workoutIsActive
+        }
+        // Same reason as `discard`: rollback traps on cascaded objects the
+        // context never loaded.
+        loadCascade(of: workout)
+        try ModelContextSave.atomically(
+            in: ctx, save: save,
+            refreshing: [
+                Workout.self, WorkoutItem.self, SetLog.self,
+                PlannedPrescriptionSnapshot.self,
+                // The cascade nullifies `Exercise.workoutItems` entries.
+                Exercise.self,
+            ]
+        ) {
+            ctx.delete(workout)
+        }
+        history.didPersistChange()
     }
 
     /// Touches every object `Workout`'s cascade delete reaches, so each is a

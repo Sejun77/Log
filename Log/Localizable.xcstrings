@@ -4,6 +4,16 @@
     "" : {
 
     },
+    "Couldn’t Delete Workout" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "운동을 삭제하지 못했습니다"
+          }
+        }
+      }
+    },
     "Couldn’t Discard Workout" : {
       "localizations" : {
         "ko" : {
@@ -40,6 +50,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "루틴이 업데이트되지 않았습니다"
+          }
+        }
+      }
+    },
+    "The workout wasn’t deleted. Please try again." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "운동이 삭제되지 않았습니다. 다시 시도해 주세요."
           }
         }
       }

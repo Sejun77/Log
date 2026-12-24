@@ -1,0 +1,198 @@
+# Log — Active Workout and History Editing Roadmap
+
+**Status:** Planning approved; P0 implemented and verified on branch `feature/p0-history-persistence` (not merged).  
+**Last consolidated:** 2026-12-24  
+**Source:** User-approved product decisions and Claude's read-only architecture audit.  
+**Purpose:** Durable source of truth for implementation, independent of chat context.
+
+> This is a product/implementation plan, **not** a claim that features are implemented. The coding agent must inspect the current repository before modifying code. Changes to agreed requirements need explicit user approval. Keep this document in the repository at `docs/roadmaps/active-workout-history-editing.md` and update its phase checklist as work is verified.
+
+## 1. Non-negotiable principles
+
+- Protect all existing user workout/routine data. No destructive testing or uninstall/reset of the production `Gym.Log` installation.
+- Keep session edits separate from saved routines unless the user explicitly elects to save particular changes.
+- Store actual logged performance independently of planned prescriptions. Never silently rewrite, drop or reassign actual performance when a plan changes.
+- Use safe SwiftData persistence; no silent `try? save()`, no computed `persistentModelID` inside `#Predicate`, and exercise save-failure recovery in tests, including optimized builds where practical.
+- Keep existing data compatible; prefer optional additive model fields with defined legacy fallbacks. Rehearse migrations only against a copy of a backup in a disposable environment.
+- Prefer reusing existing editor architecture to duplicating full prescription-editing logic.
+- Deliver and verify incrementally; do not merge/push/deploy to the real app without user approval.
+
+## 2. Approved product requirements
+
+### 2.1 Active Workout structure, navigation, completion
+
+- Reorder exercises at any point, even if partially/fully logged. Preserve every logged set, exercise association, session progress, and currently selected exercise. Persist layout across quit/resume.
+- Treat supersets as indivisible movable units with fixed membership and internal exercise order. Superset Jump should target the group's appropriate current round.
+- Provide independent Jump to Exercise navigation without changing order, wiping drafts, or resetting logged sets. Jumping while rest runs preserves the timer; logging another set replaces the existing timer/notification/Live Activity with the new appropriate rest timer.
+- Add exercises mid-workout; choose an insertion position (default after current exercise/superset), never splitting a superset. Allow full plan configuration. The new exercise is session-only by default and can optionally be added to the routine at Finish.
+- Do not allow removing an exercise in an active workout; provide Skip and Unskip. During session distinguish untouched versus explicitly skipped. At Finish, zero logged sets => **Skipped** regardless of whether explicitly skipped; some but fewer-than-planned sets => **Partially Completed**; all prescribed sets => **Completed**. Preserve logged sets on skip. Do not offer removing skipped exercises from the saved routine.
+- Keep skipped exercises in their original final session position in History (do not move to bottom). Workout overall remains Completed when user chooses Finish Anyway.
+- Allow Finish at any point. When unfinished exercises exist, show nonblocking confirmation/counts with Return to Workout and Finish Anyway.
+- Prevent reducing the prescribed working-set count below retained logged working sets. Handle warm-up/technique-generated sets according to their respective structures, not by blindly counting all sets.
+
+### 2.2 Complete plan editing and substitutions
+
+- Active Workout must be able to edit the full plan available in Routine Editor: warm-ups, technique plans, effort modes, per-set RIR/RPE progressions/custom targets, sets, reps/weights/duration/distance as relevant, rest, tempo, notes and cardio segments.
+- Exercise substitution **Keep Current Plan** retains the session plan, including warm-ups; fixed-weight warm-ups may need a lightweight warning, and remain editable. **Reset Plan** uses defaults for the new exercise and does not force-open the full editor; editor remains accessible.
+- Full final *session* prescription must be recorded in History, not the initial routine plan. Planned targets never overwrite actual set results.
+
+### 2.3 Save Routine Changes
+
+- Changes to the active session never automatically modify its saved routine.
+- At Finish, provide **Exercise Order** checkbox, separate and unchecked by default.
+- Newly added exercises can be explicitly added to the routine; default off.
+- For prescription changes, default to one checkbox for the whole edited exercise plan, with expandable controls for saving chosen subsections (warm-ups, techniques, effort, etc.). Avoid invalid partially merged prescriptions.
+- Keep substitutions/other existing save behaviors intact and merge only changed fields relative to the starting plan to avoid overwriting unrelated routine edits.
+
+### 2.4 History display and editing
+
+- Grouped History defaults to exercises in final session order (including skipped exercises), preserving supersets as groups.
+- An alternate chronological view lists **individual** logged sets in explicit performed/manual order, even when consecutive sets belong to the same exercise. Exact timestamps need not be displayed.
+- Exercise group order and chronological set order are **independent**. Editing one never silently reorders the other.
+- Edit any completed/legacy workout from History without reopening a live session, timer or notification, and without affecting a saved routine.
+- History editor can add/remove/reorder/substitute exercises; correct individual set data/notes; add/delete/reposition individual sets in chronological order; fully edit historical prescriptions; and edit workout start and finish times (duration derived, finish cannot precede start).
+- Exercises added retrospectively may be placed anywhere in grouped exercise order; their sets anywhere in chronological sequence. Do not require a timestamp. Preserve existing timestamps internally, but **do not expose manual set timestamp editing**.
+- On substitution with compatible tracking types, preserve all actual logged sets. For incompatible tracking, require explicit warning/confirmation or adjustment, never silently corrupt values. This feature is required for **History**. Changing active-session substitution behavior is not required by this roadmap.
+- In History, superset structure is fixed: reorder an entire group; substitute an exercise within a group; do not split/combine groups or add/remove individual superset members. Whole-group deletion is allowed subject to deletion safeguards.
+- Deleting an exercise containing logged sets requires confirmation; deleting an empty exercise does not. All deletions remain draft-only until Save.
+- Editing a historical prescription must not reduce prescribed working sets below the number of remaining actual working sets; if actual sets are deleted first, reducing the prescription is permitted.
+- Support **Edit → Save / Cancel**: drafts keep all changes isolated until a successful commit; failure keeps draft intact and retryable. Cancel discards changes.
+- Include **Undo/Redo in the initial History editor**, for all draft edits including position, plan, exercise, set, time and dependent changes. Group dependent operations or restore related fields so undo/redo always produces a valid state. Undo history clears on successful Save or Cancel, and **does not persist between editing sessions**.
+- Saving History changes recalculates relevant derived stats, PRs, volume, progress charts and summaries consistently; no stale caches or manual refresh requirements.
+- Workouts lacking `completedAt` remain editable; retain the optional finish time unless explicitly set. Do not silently mark them completed.
+
+### 2.5 Data and ordering semantics
+
+- Distinguish exercise-group order from cross-exercise set sequence and from timestamps.
+- Performed set results stay attached to their set identity even if repositioned. Prescription targets may be position-based, but any remapping behavior must be explicit, validated, and tested.
+- Existing workout records must continue to sort/render as before when newly added fields are absent.
+
+## 3. Audit-derived architecture (verify in code before use)
+
+The read-only audit reported:
+
+- `AlternativePrescriptionPayload` (`Services/SlotAlternatives.swift`) holds a full editable exercise plan, and `AlternativeDraftStore` (`Models/AlternativeDraft.swift`) runs existing Routine Editor UI using an in-memory scratch store. Reuse these for Active Workout and History.
+- Session overlay `SessionPlan` and `AppState.sessionPlansJSON` cannot currently represent all plan fields. `WorkoutItemSnapshotWriter.populate` reportedly snapshots the start-of-workout plan, ignoring session edits.
+- Workout items are reportedly created when a set is logged or an exercise switched; untouched/skipped exercises are absent from History.
+- Resume and History ordering reportedly derive from original routine position, rather than session order. Timestamp is the main cross-exercise ordering signal.
+- `WorkoutLifecycleService` already has an atomic save/rollback and cascade-loading pattern that should be reused carefully. Workout deletion in History/All Workouts reportedly has silent-save paths.
+- Historical calendar, progress, PR and Analytics derivations depend on SwiftData `@Query` and `.onChange(of: workouts)` and **might** not refresh after an in-place edit. This is a hypothesis to test before altering refresh logic.
+- `WorkoutSummary.exerciseCount = items.count` could count empty skipped items; adjust semantics after adding them.
+- Optional additive fields proposed by audit (exact definitions must be verified against current schema): `AppState.sessionLayoutJSON`, `WorkoutItem.sessionOrder`, `WorkoutItem.statusRaw`, `SetLog.sequence`.
+- Proposed historical draft: pure value-type `WorkoutEditDraft` with snapshot Undo/Redo and diff-based atomic persistence. Proposed shared History revision/invalidation only after successful changes.
+
+Audit-recommended details (subject to code verification):
+
+1. Track current session exercise by stable slot identifier, not only array index.
+2. Persist layout with ordered blocks/slots, added exercise payloads, and skip IDs; on resume reconcile missing/unknown IDs safely.
+3. Create missing `WorkoutItem`s at **Finish**, not at workout start, and snapshot final session plans/status/order/sequence within the same successful persistence operation.
+4. Ensure all finish paths (early finish, normal finish, resumed session) use this logic.
+5. Keep legacy sorting and status behavior when optional new fields are nil.
+6. For History edits, load affected SwiftData object graphs before cascade deletion; match persistent IDs in memory rather than with predicates; recover safely after failed saves.
+7. If necessary introduce app-level History revision notification/counter to invalidate derived UI after successful finish/delete/edit, without triggering expensive recomputations on every incidental event.
+
+## 4. Phased implementation roadmap
+
+Checklist values indicate completion only when implementation and appropriate verification evidence are documented.
+
+### Milestone 1 — Persistence foundations
+
+- [x] **P0 — History refresh & deletion safety:** Probe in-place edit refresh; implement simplest reliable invalidation; replace silent deletion saves with safe atomic error-handled path. No schema changes. Verify forced save failures, fresh-context rollback, and affected derived views.
+- [ ] **P1 — Additive schema & compatibility:** Optional session layout / item order / item status / set sequence fields with legacy fallbacks; test old data and migration against disposable copy of backup, never real store.
+- [ ] **P2 — Full session plan persistence:** Full payload in session JSON (backward-compatible) survives cold resume; reconcile quick editor and complete plan.
+- [ ] **P3 — Finish → History correctness:** Write final session prescription, group order, set sequence and exercise completion state; create zero-set skipped/untouched items at Finish; handle every finish path, and preserve legacy analytics/prefill semantics.
+
+### Milestone 2 — Active Workout flexibility
+
+- [ ] **P4 — Full in-session prescription editor:** Reuse complete scratch editor; Keep/Reset behavior; set count validation; routine remains unchanged.
+- [ ] **P5 — Session jump/reorder/skip:** Supersets indivisible; identity-based selection; rest timer unaffected by navigation; cold resume preserves layout; Finish accessible from any position.
+- [ ] **P6 — Add exercise:** Chosen insertion point, full plan and cold resume, optional routine source ID, session-only until explicit routine writeback.
+- [ ] **P7 — Finish confirmation:** Return to Workout / Finish Anyway for unfinished sets/exercises; correct History statuses.
+- [ ] **P8 — Save Routine Changes:** Selective plan sections, exercise order and added exercises, default-off controls, existing substitution integration, atomic writeback.
+
+### Milestone 3 — History editing engine
+
+- [ ] **P9 — Pure draft & Undo/Redo:** Workouts, full plans, exercise groups and individual set order; valid states and dependent action semantics; snapshot history scoped to draft.
+- [ ] **P10 — Atomic History save:** Diff application and rollback with cascades loaded, failure preserves draft, legacy compatibility, post-success refresh; verify data-integrity and Release behavior.
+
+### Milestone 4 — History editor UI (split into reviewable slices)
+
+- [ ] **P11a — Basic editing workflow:** Enter Edit; Cancel/Save; workout start/end times, set value corrections, empty/filled deletion safeguards; Undo/Redo.
+- [ ] **P11b — Exercise structure:** Add/remove/reorder exercises and supersets as units; complete session-order preservation; independent set-sequence editing.
+- [ ] **P11c — Plans and substitutions:** Full prescription editing; compatible-substitution set preservation **required**; incompatible-type handling; set-count validation.
+- [ ] **P11d — Integration:** Full History/Analytics/chart/PR update verification, retrospective insertion, edge cases and UI quality.
+
+### Deferred / nonblocking
+
+- Optional decorative badges/UI refinements; the underlying completed/partial/skipped **status must be available**.
+- Optional reconciliation of legacy analytics behavior for workouts without `completedAt` (must not silently alter existing meaning).
+- Preserving sets for *active-workout* substitution (not required by current History substitution decision).
+
+## 5. Phase dependencies
+
+- P0: independent.
+- P1: after P0 preferred.
+- P2: independent of P1; coordinate JSON compatibility.
+- P3: after P1 and P2.
+- P4: after P2.
+- P5: after P1; integrate with P3 and early finish.
+- P6: after P5.
+- P7: after P5.
+- P8: after P4 and P6.
+- P9: after P1.
+- P10: after P9 and P0.
+- P11a–d: after P10; full plan UI reuse from P4.
+
+## 6. Testing and data-safety gates
+
+- Test adapters, JSON decoding, sequence/order reconciliation, validation, overlay section merge and Undo/Redo as pure code where possible.
+- Test SwiftData atomic success/failure, rollback, cascade loading in a fresh context, unrelated-record preservation and persisted reload in a new context.
+- Test legacy rows with absent optional fields; nil completion time; zero-set skipped items; superset navigation/round order; changing prescribed sets after set deletion; set identity vs planned target position; historical stats after corrections.
+- Rehearse schema migration using a copy in a disposable Simulator; compare counts and representative records, and never copy a migrated store back onto the phone.
+- At key persistence milestones, verify optimized Release using **Log Verify** or disposable app data, not by exposing live production data to destructive paths.
+- Track build/test commands, pass/fail, risks and branches in the implementation log below. Do not treat an unexecuted check as passed.
+
+## 7. Progress log (update after each verified phase)
+
+| Phase | Status | Branch / commit | Verification | Notes |
+|---|---|---|---|---|
+| P0 | Done (unmerged) | `feature/p0-history-persistence`, P0 commit | 2026-12-24: focused Debug tests on iPhone 17 / iOS 26.5 — `HistoryPersistenceTests` 10, `HistoryRefreshProbeTests` 3, `WorkoutLifecycleServiceTests` 17, plus callers `SessionNotesCommitTests` 10, `WorkoutExitNavigationTests` 12, `WorkoutExitFailureTests` 3, `RoutineTemplateUpdateTests` 68: all pass. Debug and Release Simulator builds succeed. | See P0 notes below |
+| P1 | Not started | — | — | |
+| P2 | Not started | — | — | |
+| P3 | Not started | — | — | |
+| P4 | Not started | — | — | |
+| P5 | Not started | — | — | |
+| P6 | Not started | — | — | |
+| P7 | Not started | — | — | |
+| P8 | Not started | — | — | |
+| P9 | Not started | — | — | |
+| P10 | Not started | — | — | |
+| P11a | Not started | — | — | |
+| P11b | Not started | — | — | |
+| P11c | Not started | — | — | |
+| P11d | Not started | — | — | |
+
+### P0 notes (2026-12-24)
+
+- **Confirmed:** an in-place edit (a logged set, a completion, a changed date) leaves the fetched `[Workout]` equal, so `.onChange(of: workouts)` never runs for it (`HistoryRefreshProbeTests`). Affected caches: History calendar days, `ProgressChart` points and PR markers, `AnalyticsView`. Recent Workouts and All Workouts summaries are computed in `body` and already refreshed.
+- **Invalidation:** `HistoryRevision.shared` (`Log/Services/HistoryRevision.swift`), an `ObservableObject` counter.
+  - `didPersistChange()` is called only after a successful save: `WorkoutLifecycleService.finish`, `discard` and `deleteFromHistory`.
+  - The three caches also recompute on `historyRevision.value`. Views opened later compute on appear or `initial: true`.
+  - **P10/P11 must call `didPersistChange()` after a successful History save.**
+- **Deletion:** `WorkoutLifecycleService.deleteFromHistory(_:activeWorkoutID:in:save:history:)`.
+  - Loads the cascade, then deletes through `ModelContextSave.atomically`.
+  - Refuses the active workout.
+  - `HistoryWorkoutDeletion` maps the result for History and All Workouts: success haptic only after the save; a new "Couldn’t Delete Workout" alert (en/ko) on failure; the existing active-workout alert.
+- **Not covered:**
+  - Save & Exit and per-set logging don't bump the revision. This avoids recomputing on every set; Finish refreshes.
+  - Exercise deletion (`ExerciseDeletionService`) nullifies `WorkoutItem.exercise` in place without a bump.
+  - `RoutineEditor.endActiveSessionIfAny` still finishes a workout with a silent save and no bump (left for P3).
+  - The SwiftUI wiring (`onChange` on the revision, alerts) was compiled but not exercised in a UI run.
+
+## 8. Agent handoff rules
+
+1. Read this document at the beginning of each coding or audit session, alongside current source code. Do not infer implementation status from the roadmap alone.
+2. Work only on the explicitly assigned phase. Preserve requirements from future phases while avoiding their implementation until authorized.
+3. On finishing a phase, update only its status, verified evidence, implementation notes and newly identified blockers; do not delete earlier decisions or silently mark other phases complete.
+4. If source code requires a deviation from an approved requirement, flag it and request approval rather than rewriting the plan.
+5. Changes to this document should be committed alongside the code changes for the corresponding phase, but merging or pushing remains subject to user approval.
