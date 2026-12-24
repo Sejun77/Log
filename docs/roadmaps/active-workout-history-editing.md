@@ -1,6 +1,6 @@
 # Log — Active Workout and History Editing Roadmap
 
-**Status:** P0 and P0.1 merged into `main` (merge `57e171f`, 2026-12-24); P1 implemented and verified on branch `feature/p1-history-schema` (not merged).  
+**Status:** P0 and P0.1 merged into `main` (merge `57e171f`), P1 merged (merge `c14d786`), 2026-12-24; P2 not started.  
 **Last consolidated:** 2026-12-24  
 **Source:** User-approved product decisions and Claude's read-only architecture audit.  
 **Purpose:** Durable source of truth for implementation, independent of chat context.
@@ -158,7 +158,7 @@ Checklist values indicate completion only when implementation and appropriate ve
 |---|---|---|---|---|
 | P0 | Done, merged | `6d62e2c`, merged in `57e171f` | 2026-12-24: focused Debug tests on iPhone 17 / iOS 26.5 — `HistoryPersistenceTests` 10, `HistoryRefreshProbeTests` 3, `WorkoutLifecycleServiceTests` 17, plus callers `SessionNotesCommitTests` 10, `WorkoutExitNavigationTests` 12, `WorkoutExitFailureTests` 3, `RoutineTemplateUpdateTests` 68: all pass. Debug and Release Simulator builds succeed. | See P0 notes below |
 | P0.1 | Done, merged | `2e949a3`, merged in `57e171f` | 2026-12-24: `EndActiveSessionTests` 5 (new), `HistoryPersistenceTests` 10, `HistoryRefreshProbeTests` 3, `WorkoutLifecycleServiceTests` 17, `SessionNotesCommitTests` 10: all pass. Simulator UI checks passed (see notes). Debug and Release Simulator builds succeed. | See P0.1 notes below |
-| P1 | Done (unmerged) | `feature/p1-history-schema`, P1 commit | 2026-12-24: `HistorySchemaCompatibilityTests` 10 (new) pass in Debug; with the Swift optimizer (`-O`, whole module) `HistorySchemaCompatibilityTests`, `WorkoutItemGroupingTests`, `WorkoutResumeServiceTests`, `WorkoutSummaryTests` and the rehearsal: 55 pass. Migration rehearsal on disposable copies of backup `LogContainer_2026_12_24_1009`: identical before/after. Debug and Release Simulator builds succeed. | See P1 notes below |
+| P1 | Done, merged | `e34cce4` (+ report `3efc717`), merged in `c14d786` | 2026-12-24: `HistorySchemaCompatibilityTests` 10 (new) pass in Debug; with the Swift optimizer (`-O`, whole module) `HistorySchemaCompatibilityTests`, `WorkoutItemGroupingTests`, `WorkoutResumeServiceTests`, `WorkoutSummaryTests` and the rehearsal: 55 pass. Migration rehearsal on disposable copies of backup `LogContainer_2026_12_24_1009`: identical before/after. Debug and Release Simulator builds succeed. | See P1 notes below |
 | P2 | Not started | — | — | |
 | P3 | Not started | — | — | |
 | P4 | Not started | — | — | |
