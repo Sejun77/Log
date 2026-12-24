@@ -99,6 +99,9 @@ struct ActiveWorkoutView: View {
     /// whose routine changes failed (leave on acknowledge). See
     /// `WorkoutExitFailure`.
     @State private var exitFailure: WorkoutExitFailure? = nil
+    /// P2.1 — whether `sessionPlans` is known to be stored. While unsaved, a
+    /// banner says so and offers Retry; see `SessionPlanSaveState`.
+    @State private var sessionPlanSave = SessionPlanSaveState()
     /// The Save Routine Changes sheet, when presented. Rebuilt — every row
     /// selected — each time Finish is reached with routine changes pending.
     @State private var routineChangesSheet: RoutineChangesPresentation? = nil
@@ -1599,14 +1602,48 @@ struct ActiveWorkoutView: View {
     /// Encodes `sessionPlans` to JSON and writes it to AppState.
     ///
     /// P2: an encoding failure no longer replaces the stored plans with nil
-    /// (it used to, through `try?`), and a failure is logged. A failed save
-    /// stays pending for the next one; see `SessionPrescription.persist`.
-    private func persistSessionPlans() {
-        do {
-            try SessionPrescription.persist(sessionPlans, in: ctx)
-        } catch {
-            print("[ActiveWorkout] persisting session plans failed: \(error)")
+    /// (it used to, through `try?`). A failed save stays pending for the next
+    /// one; see `SessionPrescription.persist`. P2.1: the outcome is recorded
+    /// in `sessionPlanSave`, which shows the unsaved banner until a persist
+    /// succeeds. Never called from set logging.
+    @discardableResult
+    private func persistSessionPlans() -> Bool {
+        SessionPrescription.persist(sessionPlans, in: ctx, state: &sessionPlanSave)
+    }
+
+    /// P2.1 — persists again only when the last persist failed. Used by the
+    /// banner's Retry, by leaving the foreground, and before the exits.
+    private func retrySessionPlansIfUnsaved() {
+        if sessionPlanSave.isUnsaved { persistSessionPlans() }
+    }
+
+    /// P2.1 — Save & Exit. Unsaved session plans are retried first, so the
+    /// workout never resumes without changes the user believed stored: a save
+    /// failure is the usual Save & Exit failure (stay), an encoding failure
+    /// asks before leaving with the last saved plans (`ignoringSessionPlans`).
+    private func saveAndExit(ignoringSessionPlans: Bool = false) {
+        if !ignoringSessionPlans {
+            retrySessionPlansIfUnsaved()
+            if let blocker = sessionPlanSave.saveAndExitBlocker {
+                if blocker == .sessionPlansNotSaved {
+                    AppHaptics.play(.actionRejected)
+                    exitFailure = blocker
+                } else {
+                    reportExitFailure(blocker, SessionPlanSaveState.UnsavedError())
+                }
+                return
+            }
         }
+        do {
+            try WorkoutLifecycleService.saveAndExit(in: ctx)
+        } catch {
+            // Not saved: stay. The pending edits remain in the context for a
+            // retry; nothing is rolled back.
+            reportExitFailure(.saveAndExit, error)
+            return
+        }
+        AppHaptics.play(.workoutSavedAndExited)
+        leave(.savedAndExited)
     }
 
     /// P2 — restores each slot's frozen base prescription, or freezes one for
@@ -2516,6 +2553,13 @@ struct ActiveWorkoutView: View {
                 // "scroll = dismiss" for the numeric-pad-dominated list. Session
                 // note commits on the resulting focus loss (see commitSessionNotes).
                 .scrollDismissesKeyboard(.immediately)
+                // P2.1: shown only while the session plans aren't stored.
+                // Non-blocking; Retry persists again from memory.
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if sessionPlanSave.isUnsaved {
+                        SessionPlanUnsavedBanner(onRetry: { persistSessionPlans() })
+                    }
+                }
                 // Back / Next-Finish navigation, hosted as the List's bottom
                 // safe-area inset (reserves space, `.background(.bar)` keeps
                 // list rows from showing through while scrolling). It stays in
@@ -2657,16 +2701,7 @@ struct ActiveWorkoutView: View {
                     // left intact so the workout is resumable via both the
                     // in-memory `ActiveGuard` banner and the cold-restart
                     // `RootTabView.checkForActiveSession` flow.
-                    do {
-                        try WorkoutLifecycleService.saveAndExit(in: ctx)
-                    } catch {
-                        // Not saved: stay. The pending edits remain in the
-                        // context for a retry; nothing is rolled back.
-                        reportExitFailure(.saveAndExit, error)
-                        return
-                    }
-                    AppHaptics.play(.workoutSavedAndExited)
-                    leave(.savedAndExited)
+                    saveAndExit()
                 }
                 Button("Discard Workout", role: .destructive) {
                     let appState = BootstrapRoot.fetchOrCreateAppState(in: ctx)
@@ -2700,9 +2735,16 @@ struct ActiveWorkoutView: View {
                 isPresented: exitFailureIsPresented,
                 presenting: exitFailure
             ) { failure in
-                Button("OK") {
-                    if let request = failure.finishOnAcknowledge {
-                        unlockAndDismiss(.finished(request))
+                if failure == .sessionPlansNotSaved {
+                    Button("Stay", role: .cancel) {}
+                    Button("Exit Anyway", role: .destructive) {
+                        saveAndExit(ignoringSessionPlans: true)
+                    }
+                } else {
+                    Button("OK") {
+                        if let request = failure.finishOnAcknowledge {
+                            unlockAndDismiss(.finished(request))
+                        }
                     }
                 }
             } message: { failure in
@@ -2850,6 +2892,18 @@ struct ActiveWorkoutView: View {
                 // app leaves the foreground so a background/terminate mid-edit
                 // doesn't drop it. Idempotent and no-op when unchanged.
                 if phase != .active { commitSessionNotes() }
+                // P2.1: the plan edits must reach the store before the app can
+                // be terminated. With the Edit Plan sheet open they are only
+                // in memory (it persists on dismiss), and a failed persist is
+                // retried here. Never on set logging.
+                if phase == .background {
+                    if showEditPlanSheet {
+                        commitEditPlanNotes(slotID: currentExercise?.routineSlotID)
+                        persistSessionPlans()
+                    } else {
+                        retrySessionPlansIfUnsaved()
+                    }
+                }
             }
             .sheet(
                 item: $swapPickerItem,
@@ -3112,6 +3166,11 @@ struct ActiveWorkoutView: View {
         // the last thing typed before Finish is not in the History record this
         // call produces.
         commitSessionNotes()
+        // P2.1: if the session plans are unsaved, try once more first, so a
+        // Finish that then fails leaves them stored for the resume. A
+        // successful Finish clears them by design; Save Routine Changes and
+        // the record read the in-memory plans, so nothing is lost either way.
+        retrySessionPlansIfUnsaved()
         let changes = request.selectedChanges
         let routineChangesSaved =
             changes.isEmpty ? false : saveRoutineChanges(changes)

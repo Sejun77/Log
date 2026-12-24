@@ -574,4 +574,190 @@ final class SessionPrescriptionTests: SwiftDataTestHarness {
             workout: workout, appState: state, in: context, history: HistoryRevision())
         XCTAssertNil(try persisted(AppState.self).first?.sessionPlansJSON)
     }
+
+    // MARK: - P2.1 save state and recovery
+
+    /// The last successfully stored plans, as a cold resume would read them.
+    private func storedPlans(_ plan: WorkoutPlan) throws -> [UUID: SessionPlan] {
+        SessionPrescription.decode(
+            try persisted(AppState.self).first?.sessionPlansJSON, validSlotIDs: slotIDs(plan))
+    }
+
+    /// The saved plans, and an edited copy (a quick edit to the set count).
+    private func savedAndEdited() throws
+        -> (WorkoutPlan, saved: [UUID: SessionPlan], edited: [UUID: SessionPlan])
+    {
+        let (routine, _) = richStrengthRoutine()
+        let (plan, saved) = startedSession(routine)
+        var state = SessionPlanSaveState()
+        XCTAssertTrue(SessionPrescription.persist(saved, in: context, state: &state))
+        XCTAssertFalse(state.isUnsaved)
+        var edited = saved
+        edited[try only(plan).routineSlotID]?.sets = 7
+        XCTAssertNotEqual(edited, saved)
+        return (plan, saved, edited)
+    }
+
+    func testAnEncodingFailureIsReportedAsEncodingAndTheLastSavedPlansStayRecoverable() throws {
+        let (plan, saved, edited) = try savedAndEdited()
+        var broken = edited
+        broken[try only(plan).routineSlotID]?.rpe = .infinity
+        var state = SessionPlanSaveState()
+
+        XCTAssertFalse(SessionPrescription.persist(broken, in: context, state: &state))
+
+        XCTAssertEqual(state.failure, .encoding)
+        XCTAssertFalse(context.hasChanges, "an encoding failure writes nothing")
+        XCTAssertEqual(try storedPlans(plan), saved)
+        XCTAssertThrowsError(try SessionPrescription.persist(broken, in: context)) { error in
+            guard case SessionPrescription.PersistError.encoding = error else {
+                return XCTFail("expected .encoding, got \(error)")
+            }
+        }
+        // Once the plans are encodable again, the next persist stores them.
+        XCTAssertTrue(SessionPrescription.persist(edited, in: context, state: &state))
+        XCTAssertNil(state.failure)
+        XCTAssertEqual(try storedPlans(plan), edited)
+    }
+
+    func testASaveFailureIsReportedAsSaveAndTheLastSavedPlansStayRecoverable() throws {
+        let (plan, saved, edited) = try savedAndEdited()
+        var state = SessionPlanSaveState()
+        let script = ScriptedSave(failOn: [1])
+
+        XCTAssertFalse(SessionPrescription.persist(edited, in: context, state: &state, save: script.save))
+
+        XCTAssertEqual(state.failure, .save)
+        XCTAssertTrue(state.isUnsaved)
+        XCTAssertEqual(try storedPlans(plan), saved, "the store keeps the last saved plans")
+        XCTAssertThrowsError(try SessionPrescription.persist(
+            edited, in: context, save: ScriptedSave(failOn: [1]).save)) { error in
+            guard case SessionPrescription.PersistError.save = error else {
+                return XCTFail("expected .save, got \(error)")
+            }
+        }
+    }
+
+    func testARetryStoresTheUnsavedPlansAndClearsTheState() throws {
+        let (plan, _, edited) = try savedAndEdited()
+        var state = SessionPlanSaveState()
+        let script = ScriptedSave(failOn: [1])
+        XCTAssertFalse(SessionPrescription.persist(edited, in: context, state: &state, save: script.save))
+
+        XCTAssertTrue(SessionPrescription.persist(edited, in: context, state: &state, save: script.save))
+
+        XCTAssertNil(state.failure)
+        XCTAssertEqual(try storedPlans(plan), edited)
+    }
+
+    /// A failed lifecycle operation rolls back the whole context, the pending
+    /// session JSON included. The in-memory plans are what a retry encodes, so
+    /// nothing is lost, and until then the store keeps the last saved plans.
+    func testARetryAfterAnotherOperationsRollbackRewritesThePlansFromMemory() throws {
+        let (plan, saved, edited) = try savedAndEdited()
+        var state = SessionPlanSaveState()
+        XCTAssertFalse(SessionPrescription.persist(
+            edited, in: context, state: &state, save: ScriptedSave(failOn: [1]).save))
+
+        context.rollback()
+        XCTAssertFalse(context.hasChanges)
+        XCTAssertEqual(try storedPlans(plan), saved)
+        XCTAssertTrue(state.isUnsaved, "still unsaved: the banner stays")
+
+        XCTAssertTrue(SessionPrescription.persist(edited, in: context, state: &state))
+        XCTAssertEqual(try storedPlans(plan), edited)
+    }
+
+    func testSaveAndExitStopsWhileThePlansCannotBeStored() {
+        var state = SessionPlanSaveState()
+        XCTAssertNil(state.saveAndExitBlocker)
+        state.failure = .save
+        XCTAssertEqual(state.saveAndExitBlocker, .saveAndExit)
+        state.failure = .encoding
+        XCTAssertEqual(state.saveAndExitBlocker, .sessionPlansNotSaved)
+        // The encoding case asks; it never completes a finish on its own.
+        XCTAssertNil(WorkoutExitFailure.sessionPlansNotSaved.finishOnAcknowledge)
+    }
+
+    /// The view's Save & Exit: retry unsaved plans, then save. A save failure
+    /// that has cleared by then stores the edits for resume; one that hasn't
+    /// stops Save & Exit with the last saved plans still stored.
+    func testSaveAndExitRetriesUnsavedPlansBeforeLeaving() throws {
+        let (plan, saved, edited) = try savedAndEdited()
+        var state = SessionPlanSaveState()
+        XCTAssertFalse(SessionPrescription.persist(
+            edited, in: context, state: &state, save: ScriptedSave(failOn: [1]).save))
+        context.rollback()
+
+        // Still failing: blocked, nothing changes on disk.
+        SessionPrescription.persist(
+            edited, in: context, state: &state, save: ScriptedSave(failOn: [1]).save)
+        XCTAssertEqual(state.saveAndExitBlocker, .saveAndExit)
+        XCTAssertEqual(try storedPlans(plan), saved)
+
+        // Recovered: the retry stores the edits, then Save & Exit proceeds.
+        SessionPrescription.persist(edited, in: context, state: &state)
+        XCTAssertNil(state.saveAndExitBlocker)
+        try WorkoutLifecycleService.saveAndExit(in: context)
+        XCTAssertEqual(try storedPlans(plan), edited)
+    }
+
+    /// "Exit Anyway" after an encoding failure leaves with the last saved
+    /// plans, which a resume then reads, and the workout stays resumable.
+    func testExitAnywayAfterAnEncodingFailureResumesWithTheLastSavedPlans() throws {
+        let (plan, saved, edited) = try savedAndEdited()
+        let state0 = BootstrapRoot.fetchOrCreateAppState(in: context)
+        state0.workoutState = .active
+        try context.save()
+        var broken = edited
+        broken[try only(plan).routineSlotID]?.rir = .nan
+        var state = SessionPlanSaveState()
+        SessionPrescription.persist(broken, in: context, state: &state)
+        XCTAssertEqual(state.saveAndExitBlocker, .sessionPlansNotSaved)
+
+        try WorkoutLifecycleService.saveAndExit(in: context)
+
+        XCTAssertEqual(try storedPlans(plan), saved)
+        XCTAssertEqual(try persisted(AppState.self).first?.workoutState, .active)
+    }
+
+    /// Finish with unsaved plans. A Finish that fails keeps the workout and
+    /// its stored plans for resume; the view retries the plans first. A save
+    /// that commits a still-pending JSON makes the store newer than the state
+    /// knows: the state errs toward "unsaved", never toward "saved".
+    func testFinishWithUnsavedPlansNeverLosesThemSilently() throws {
+        let (plan, saved, edited) = try savedAndEdited()
+        let workout = Workout(routineName: "R", items: [])
+        context.insert(workout)
+        let appState = BootstrapRoot.fetchOrCreateAppState(in: context)
+        appState.workoutState = .active
+        appState.activeWorkoutID = workout.id
+        try context.save()
+        var state = SessionPlanSaveState()
+        XCTAssertFalse(SessionPrescription.persist(
+            edited, in: context, state: &state, save: ScriptedSave(failOn: [1]).save))
+
+        // Finish fails at its first save: nothing is rolled back, the pending
+        // plans and the stored ones are both intact.
+        XCTAssertThrowsError(try WorkoutLifecycleService.finish(
+            workout: workout, appState: appState, in: context,
+            save: ScriptedSave(failOn: [1]).save, history: HistoryRevision()))
+        XCTAssertEqual(try storedPlans(plan), saved)
+        XCTAssertNil(workout.completedAt)
+
+        // Finish fails at its own save: its first save commits the pending
+        // plans before the rollback, so the store holds the edits.
+        XCTAssertThrowsError(try WorkoutLifecycleService.finish(
+            workout: workout, appState: appState, in: context,
+            save: ScriptedSave(failOn: [2]).save, history: HistoryRevision()))
+        XCTAssertEqual(try storedPlans(plan), edited)
+        XCTAssertEqual(try persisted(AppState.self).first?.workoutState, .active)
+        XCTAssertTrue(state.isUnsaved, "conservative until a persist reports success")
+
+        // The retry the view makes confirms it, and Finish then clears them.
+        XCTAssertTrue(SessionPrescription.persist(edited, in: context, state: &state))
+        try WorkoutLifecycleService.finish(
+            workout: workout, appState: appState, in: context, history: HistoryRevision())
+        XCTAssertNil(try persisted(AppState.self).first?.sessionPlansJSON)
+    }
 }

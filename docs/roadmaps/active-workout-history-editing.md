@@ -1,6 +1,6 @@
 # Log — Active Workout and History Editing Roadmap
 
-**Status:** P0 and P0.1 merged into `main` (merge `57e171f`), P1 merged (merge `c14d786`), 2026-12-24; P2 implemented and verified on branch `feature/p2-session-prescriptions` (not merged).  
+**Status:** P0 and P0.1 merged into `main` (merge `57e171f`), P1 merged (merge `c14d786`), 2026-12-24; P2 and P2.1 implemented and verified on branch `feature/p2-session-prescriptions` (not merged).  
 **Last consolidated:** 2026-12-24  
 **Source:** User-approved product decisions and Claude's read-only architecture audit.  
 **Purpose:** Durable source of truth for implementation, independent of chat context.
@@ -159,7 +159,7 @@ Checklist values indicate completion only when implementation and appropriate ve
 | P0 | Done, merged | `6d62e2c`, merged in `57e171f` | 2026-12-24: focused Debug tests on iPhone 17 / iOS 26.5 — `HistoryPersistenceTests` 10, `HistoryRefreshProbeTests` 3, `WorkoutLifecycleServiceTests` 17, plus callers `SessionNotesCommitTests` 10, `WorkoutExitNavigationTests` 12, `WorkoutExitFailureTests` 3, `RoutineTemplateUpdateTests` 68: all pass. Debug and Release Simulator builds succeed. | See P0 notes below |
 | P0.1 | Done, merged | `2e949a3`, merged in `57e171f` | 2026-12-24: `EndActiveSessionTests` 5 (new), `HistoryPersistenceTests` 10, `HistoryRefreshProbeTests` 3, `WorkoutLifecycleServiceTests` 17, `SessionNotesCommitTests` 10: all pass. Simulator UI checks passed (see notes). Debug and Release Simulator builds succeed. | See P0.1 notes below |
 | P1 | Done, merged | `e34cce4` (+ report `3efc717`), merged in `c14d786` | 2026-12-24: `HistorySchemaCompatibilityTests` 10 (new) pass in Debug; with the Swift optimizer (`-O`, whole module) `HistorySchemaCompatibilityTests`, `WorkoutItemGroupingTests`, `WorkoutResumeServiceTests`, `WorkoutSummaryTests` and the rehearsal: 55 pass. Migration rehearsal on disposable copies of backup `LogContainer_2026_12_24_1009`: identical before/after. Debug and Release Simulator builds succeed. | See P1 notes below |
-| P2 | Done (unmerged) | `feature/p2-session-prescriptions`, P2 commit | 2026-12-24: `SessionPrescriptionTests` 15 (new) plus 15 related classes (switch, resume, session plan, alternatives, routine update, lifecycle): 412 tests pass in Debug. With `-O` (whole module): 114 tests pass. Debug and Release Simulator builds succeed. Simulator start/resume check passed (see notes). | See P2 notes below |
+| P2 | Done (unmerged) | `feature/p2-session-prescriptions`: P2 `0a6a775`, P2.1 reliability commit | 2026-12-24: `SessionPrescriptionTests` 15 (new) plus 15 related classes (switch, resume, session plan, alternatives, routine update, lifecycle): 412 tests pass in Debug. With `-O` (whole module): 114 tests pass. Debug and Release Simulator builds succeed. Simulator start/resume check passed (see notes). P2.1: `SessionPrescriptionTests` 23 (8 new); 18 classes, 489 tests pass in Debug; 80 tests pass with `-O`; Debug and Release builds succeed. | See P2 and P2.1 notes below |
 | P3 | Not started | — | — | |
 | P4 | Not started | — | — | |
 | P5 | Not started | — | — | |
@@ -245,8 +245,31 @@ Checklist values indicate completion only when implementation and appropriate ve
   - P3 must write `effective` into History at Finish; P2 only makes it available.
   - The cardio plan is stored as a structure and re-encoded on restore. Byte-level differences are possible, but the content and segment IDs are kept. A segment payload this build can't decode is not carried.
   - The base of a session saved by a pre-P2 build is frozen at its first P2 resume, from the routine as it is then (the old behavior). It is frozen from that point on.
-  - Session-plan persist failures are still only logged (no UI), as before; the in-memory plan survives, and the next persist re-encodes everything.
+  - ~~Session-plan persist failures are still only logged (no UI).~~ Addressed in P2.1 below.
   - Device-level verification awaits an approved install.
+
+### P2.1 notes: persistence reliability (2026-12-24)
+
+- **Writers of `AppState.sessionPlansJSON`:** `persistSessionPlans` (start freeze or legacy freeze on resume, Edit Plan dismissal, after a switch, and now Retry / backgrounding / before Save & Exit and Finish) and `WorkoutLifecycleService.clearActiveAppState` (successful Finish or Discard, which clear it by design). Restoration only reads. Set logging never writes it.
+- **Typed failures:** `SessionPrescription.PersistError` is `.encoding` (nothing written; recurs until the plans change) or `.save` (the JSON stays pending in the context, and a retry or any later save may store it).
+- **State:** `SessionPlanSaveState` (in the view as `sessionPlanSave`) records the last outcome. While unsaved, the store holds the last successfully persisted plans and the in-memory plans hold the user's latest. A retry re-encodes the in-memory plans in full, so it also recovers a pending write that another operation's rollback discarded. The state errs toward "unsaved": an unrelated save can commit a pending JSON without it knowing.
+- **Feedback:** a non-blocking top banner, "Plan changes not saved. They'll be lost if the app closes.", with **Retry**. It shows until a persist succeeds. Nothing claims that unsaved changes survive termination.
+- **Retry points:** the banner, the app moving to the background (and, with the Edit Plan sheet open, its in-memory edits are now committed and persisted on backgrounding), before Save & Exit, before Finish. Set logging still has no session-plan write.
+- **Transitions:**
+  - Save & Exit retries first. If the save still fails, the existing "Couldn't Save Workout" alert keeps the user in the workout. If encoding fails, "Plan Changes Not Saved" offers **Stay** or **Exit Anyway**; Exit Anyway resumes later with the last saved plans.
+  - Finish retries first, then proceeds. A successful Finish clears the plans by design; Save Routine Changes reads the in-memory plans. A failed Finish keeps the workout active with the plans stored as well as they can be.
+  - Discard deletes them, as intended.
+- **Tests (new, in `SessionPrescriptionTests`):**
+  - encoding failure: reported as encoding, last saved plans recoverable, then stored once encodable;
+  - save failure: reported as save, last saved plans recoverable;
+  - retry success clears the state;
+  - retry after another operation's rollback;
+  - Save & Exit blocker mapping;
+  - Save & Exit retries before leaving;
+  - Exit Anyway resumes with the last saved plans;
+  - Finish with unsaved plans, including failures at both saves and the conservative state.
+- **Not verified visually:** the banner and the alert. A save failure can't be forced in the running app without a test seam in the UI. Strings have Korean translations.
+- **Remaining:** `RoutineEditor.endActiveSessionIfAny` finishes a workout outside the Active Workout screen with its own save (unchanged, P3). Persistence is still not retried automatically on a timer, by design.
 
 ## 8. Agent handoff rules
 

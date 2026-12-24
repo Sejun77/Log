@@ -193,7 +193,13 @@ enum SessionPrescription {
 
     // MARK: Persistence
 
-    enum PersistError: Error { case encoding(Error) }
+    /// Why a persist failed. The two need different handling: an encoding
+    /// failure wrote nothing and recurs until the plans change; a save failure
+    /// left the new JSON pending in the context and may succeed on a retry.
+    enum PersistError: Error {
+        case encoding(Error)
+        case save(Error)
+    }
 
     static func encode(_ plans: [UUID: SessionPlan]) throws -> String {
         let keyed = Dictionary(uniqueKeysWithValues: plans.map { ($0.key.uuidString, $0.value) })
@@ -237,13 +243,94 @@ enum SessionPrescription {
         let json = try encode(plans)
         let appState = BootstrapRoot.fetchOrCreateAppState(in: ctx)
         appState.sessionPlansJSON = json
-        try save(ctx)
+        do {
+            try save(ctx)
+        } catch {
+            throw PersistError.save(error)
+        }
+    }
+
+    /// `persist`, recording the outcome in `state` (P2.1). Returns whether
+    /// the plans are now stored. Never throws: the caller shows `state`.
+    @MainActor
+    @discardableResult
+    static func persist(
+        _ plans: [UUID: SessionPlan], in ctx: ModelContext,
+        state: inout SessionPlanSaveState,
+        save: ModelContextSave.Save = ModelContextSave.live
+    ) -> Bool {
+        do {
+            try persist(plans, in: ctx, save: save)
+            state.failure = nil
+            return true
+        } catch let error as PersistError {
+            switch error {
+            case .encoding(let e):
+                state.failure = .encoding
+                print("[ActiveWorkout] session plans could not be encoded: \(e)")
+            case .save(let e):
+                state.failure = .save
+                print("[ActiveWorkout] saving session plans failed: \(e)")
+            }
+            return false
+        } catch {
+            state.failure = .save
+            print("[ActiveWorkout] saving session plans failed: \(error)")
+            return false
+        }
     }
 
     private struct FailableSessionPlan: Decodable {
         let plan: SessionPlan?
         init(from decoder: Decoder) throws {
             plan = try? SessionPlan(from: decoder)
+        }
+    }
+}
+
+// ======================================================
+// MARK: - Save state (P2.1)
+// ======================================================
+
+/// Whether the in-memory session plans are known to be stored.
+///
+/// The in-memory plans are always the user's latest; this only says whether
+/// the store has caught up with them. While `isUnsaved`, the store still holds
+/// the last successfully persisted plans (an encoding failure writes nothing;
+/// a failed save is never committed), and the Active Workout screen shows a
+/// banner with Retry until a persist succeeds. A retry always re-encodes the
+/// in-memory plans in full, so it also recovers a pending write that another
+/// operation's rollback discarded.
+///
+/// Conservative by design: an unrelated save elsewhere can commit a pending
+/// JSON without this knowing, so it may still say unsaved when the store has
+/// in fact caught up, never the reverse.
+struct SessionPlanSaveState: Equatable {
+    enum Failure: Equatable {
+        /// The plans couldn't be encoded (e.g. a non-finite number). Nothing
+        /// was written; a retry fails the same way until the plans change.
+        case encoding
+        /// The context save failed. The JSON stays pending in the context.
+        case save
+    }
+
+    var failure: Failure?
+
+    var isUnsaved: Bool { failure != nil }
+
+    /// For the console line when Save & Exit stops on unsaved plans.
+    struct UnsavedError: Error {}
+
+    /// What Save & Exit must do after retrying the persist: nil to proceed.
+    /// A save failure means Save & Exit's own save fails too, so it is the
+    /// existing Save & Exit failure. An encoding failure can't be fixed by
+    /// retrying, so the user chooses between staying and leaving with the
+    /// last saved plans.
+    var saveAndExitBlocker: WorkoutExitFailure? {
+        switch failure {
+        case nil: return nil
+        case .save: return .saveAndExit
+        case .encoding: return .sessionPlansNotSaved
         }
     }
 }

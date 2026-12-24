@@ -54,12 +54,82 @@
         }
       }
     },
+    "Exit Anyway" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "그래도 나가기"
+          }
+        }
+      }
+    },
+    "Plan Changes Not Saved" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "플랜 변경 사항이 저장되지 않았습니다"
+          }
+        }
+      }
+    },
+    "Plan changes not saved" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "플랜 변경 사항 저장 안 됨"
+          }
+        }
+      }
+    },
+    "Retry" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다시 시도"
+          }
+        }
+      }
+    },
     "Routine Not Updated" : {
       "localizations" : {
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "루틴이 업데이트되지 않았습니다"
+          }
+        }
+      }
+    },
+    "Stay" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "계속 운동하기"
+          }
+        }
+      }
+    },
+    "They’ll be lost if the app closes." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱이 종료되면 사라집니다."
+          }
+        }
+      }
+    },
+    "Your changes to this workout’s plan couldn’t be saved. If you exit, the workout resumes with the plan as it was last saved. Your logged sets are not affected." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 운동의 플랜 변경 사항을 저장하지 못했습니다. 지금 나가면 마지막으로 저장된 플랜으로 운동이 재개됩니다. 기록한 세트에는 영향이 없습니다."
           }
         }
       }
