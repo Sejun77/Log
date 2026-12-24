@@ -91,6 +91,19 @@ struct SessionPlan: Codable, Equatable {
     /// survives Save & Exit and a cold resume.
     var appliedAlternativeID: UUID? = nil
 
+    /// P2 — the slot's complete base prescription (warm-ups, techniques,
+    /// effort mode and progression, custom targets, cardio segments, set
+    /// templates), frozen at workout start and at each exercise switch so a
+    /// cold resume restores it instead of re-reading the live routine. The
+    /// fields above stay the quick-edit layer over it; see
+    /// `SessionPrescription`.
+    ///
+    /// Optional, so synthesized `Codable` reads it with `decodeIfPresent`: a
+    /// plan persisted by an earlier build restores with nil and keeps the
+    /// existing resume behavior. `SessionBasePlan`'s decoder never throws, so
+    /// an unreadable base can't cost the slot its quick edits.
+    var basePlan: SessionBasePlan? = nil
+
     /// The frozen alternatives, with one representation of "none".
     ///
     /// A nil column, a missing key (an older saved session) and an empty list

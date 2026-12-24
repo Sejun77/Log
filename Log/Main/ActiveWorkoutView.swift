@@ -99,6 +99,9 @@ struct ActiveWorkoutView: View {
     /// whose routine changes failed (leave on acknowledge). See
     /// `WorkoutExitFailure`.
     @State private var exitFailure: WorkoutExitFailure? = nil
+    /// P2.1 — whether `sessionPlans` is known to be stored. While unsaved, a
+    /// banner says so and offers Retry; see `SessionPlanSaveState`.
+    @State private var sessionPlanSave = SessionPlanSaveState()
     /// The Save Routine Changes sheet, when presented. Rebuilt — every row
     /// selected — each time Finish is reached with routine changes pending.
     @State private var routineChangesSheet: RoutineChangesPresentation? = nil
@@ -1597,15 +1600,70 @@ struct ActiveWorkoutView: View {
     }
 
     /// Encodes `sessionPlans` to JSON and writes it to AppState.
-    private func persistSessionPlans() {
-        let appState = BootstrapRoot.fetchOrCreateAppState(in: ctx)
-        let stringKeyed = Dictionary(
-            uniqueKeysWithValues: sessionPlans.map { ($0.key.uuidString, $0.value) }
-        )
-        appState.sessionPlansJSON =
-            (try? JSONEncoder().encode(stringKeyed))
-            .flatMap { String(data: $0, encoding: .utf8) }
-        try? ctx.save()
+    ///
+    /// P2: an encoding failure no longer replaces the stored plans with nil
+    /// (it used to, through `try?`). A failed save stays pending for the next
+    /// one; see `SessionPrescription.persist`. P2.1: the outcome is recorded
+    /// in `sessionPlanSave`, which shows the unsaved banner until a persist
+    /// succeeds. Never called from set logging.
+    @discardableResult
+    private func persistSessionPlans() -> Bool {
+        SessionPrescription.persist(sessionPlans, in: ctx, state: &sessionPlanSave)
+    }
+
+    /// P2.1 — persists again only when the last persist failed. Used by the
+    /// banner's Retry, by leaving the foreground, and before the exits.
+    private func retrySessionPlansIfUnsaved() {
+        if sessionPlanSave.isUnsaved { persistSessionPlans() }
+    }
+
+    /// P2.1 — Save & Exit. Unsaved session plans are retried first, so the
+    /// workout never resumes without changes the user believed stored: a save
+    /// failure is the usual Save & Exit failure (stay), an encoding failure
+    /// asks before leaving with the last saved plans (`ignoringSessionPlans`).
+    private func saveAndExit(ignoringSessionPlans: Bool = false) {
+        if !ignoringSessionPlans {
+            retrySessionPlansIfUnsaved()
+            if let blocker = sessionPlanSave.saveAndExitBlocker {
+                if blocker == .sessionPlansNotSaved {
+                    AppHaptics.play(.actionRejected)
+                    exitFailure = blocker
+                } else {
+                    reportExitFailure(blocker, SessionPlanSaveState.UnsavedError())
+                }
+                return
+            }
+        }
+        do {
+            try WorkoutLifecycleService.saveAndExit(in: ctx)
+        } catch {
+            // Not saved: stay. The pending edits remain in the context for a
+            // retry; nothing is rolled back.
+            reportExitFailure(.saveAndExit, error)
+            return
+        }
+        AppHaptics.play(.workoutSavedAndExited)
+        leave(.savedAndExited)
+    }
+
+    /// P2 — restores each slot's frozen base prescription, or freezes one for
+    /// a slot that has none (a new workout, or a session saved by an earlier
+    /// build), and persists only when something was frozen. After this, a
+    /// routine edited mid-workout can't change this session's plan.
+    private func freezeOrRestoreSessionBases() {
+        if SessionPrescription.freezeOrRestore(plan: &plan, sessionPlans: &sessionPlans) {
+            persistSessionPlans()
+        }
+    }
+
+    /// P2 — re-freezes one slot's base after an exercise switch, once its
+    /// snapshots and templates describe the switched-in exercise, and persists.
+    private func refreshSessionBase(slotID: UUID) {
+        if let (bi, ei) = findSlotIndex(in: plan, routineSlotID: slotID) {
+            sessionPlans[slotID]?.basePlan = SessionPrescription.capture(
+                plan.blocks[bi].exercises[ei])
+        }
+        persistSessionPlans()
     }
 
     /// Overlays session plans from AppState.sessionPlansJSON onto the current
@@ -1614,23 +1672,16 @@ struct ActiveWorkoutView: View {
     /// Stale keys (slot IDs not present in the current plan) are silently ignored.
     private func restoreSessionPlansFromAppState() {
         let appState = BootstrapRoot.fetchOrCreateAppState(in: ctx)
-        guard let json = appState.sessionPlansJSON,
-              let data = json.data(using: .utf8)
-        else { return }
+        guard let json = appState.sessionPlansJSON else { return }
 
         let validSlotIDs = Set(
             plan.blocks.flatMap { $0.exercises.map(\.routineSlotID) }
         )
 
-        if let decoded = try? JSONDecoder().decode(
-            [String: SessionPlan].self, from: data
-        ) {
-            for (keyStr, sp) in decoded {
-                guard let slotID = UUID(uuidString: keyStr),
-                      validSlotIDs.contains(slotID)
-                else { continue }
-                sessionPlans[slotID] = sp
-            }
+        // P2: per-slot tolerant decode (one unreadable entry used to drop
+        // every slot's edits).
+        for (slotID, sp) in SessionPrescription.decode(json, validSlotIDs: validSlotIDs) {
+            sessionPlans[slotID] = sp
         }
     }
 
@@ -2502,6 +2553,13 @@ struct ActiveWorkoutView: View {
                 // "scroll = dismiss" for the numeric-pad-dominated list. Session
                 // note commits on the resulting focus loss (see commitSessionNotes).
                 .scrollDismissesKeyboard(.immediately)
+                // P2.1: shown only while the session plans aren't stored.
+                // Non-blocking; Retry persists again from memory.
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if sessionPlanSave.isUnsaved {
+                        SessionPlanUnsavedBanner(onRetry: { persistSessionPlans() })
+                    }
+                }
                 // Back / Next-Finish navigation, hosted as the List's bottom
                 // safe-area inset (reserves space, `.background(.bar)` keeps
                 // list rows from showing through while scrolling). It stays in
@@ -2643,16 +2701,7 @@ struct ActiveWorkoutView: View {
                     // left intact so the workout is resumable via both the
                     // in-memory `ActiveGuard` banner and the cold-restart
                     // `RootTabView.checkForActiveSession` flow.
-                    do {
-                        try WorkoutLifecycleService.saveAndExit(in: ctx)
-                    } catch {
-                        // Not saved: stay. The pending edits remain in the
-                        // context for a retry; nothing is rolled back.
-                        reportExitFailure(.saveAndExit, error)
-                        return
-                    }
-                    AppHaptics.play(.workoutSavedAndExited)
-                    leave(.savedAndExited)
+                    saveAndExit()
                 }
                 Button("Discard Workout", role: .destructive) {
                     let appState = BootstrapRoot.fetchOrCreateAppState(in: ctx)
@@ -2686,9 +2735,16 @@ struct ActiveWorkoutView: View {
                 isPresented: exitFailureIsPresented,
                 presenting: exitFailure
             ) { failure in
-                Button("OK") {
-                    if let request = failure.finishOnAcknowledge {
-                        unlockAndDismiss(.finished(request))
+                if failure == .sessionPlansNotSaved {
+                    Button("Stay", role: .cancel) {}
+                    Button("Exit Anyway", role: .destructive) {
+                        saveAndExit(ignoringSessionPlans: true)
+                    }
+                } else {
+                    Button("OK") {
+                        if let request = failure.finishOnAcknowledge {
+                            unlockAndDismiss(.finished(request))
+                        }
                     }
                 }
             } message: { failure in
@@ -2751,6 +2807,8 @@ struct ActiveWorkoutView: View {
                 initializeSessionPlans()
                 // 0a) overlay persisted session plans (cold resume — takes precedence)
                 restoreSessionPlansFromAppState()
+                // P2: restore (or freeze) each slot's complete base plan.
+                freezeOrRestoreSessionBases()
                 // 0b) restore cursor position from AppState (cold resume)
                 restorePositionFromAppState()
                 // 0c) load last-performance prefill suggestions (Slice 2) so
@@ -2834,6 +2892,18 @@ struct ActiveWorkoutView: View {
                 // app leaves the foreground so a background/terminate mid-edit
                 // doesn't drop it. Idempotent and no-op when unchanged.
                 if phase != .active { commitSessionNotes() }
+                // P2.1: the plan edits must reach the store before the app can
+                // be terminated. With the Edit Plan sheet open they are only
+                // in memory (it persists on dismiss), and a failed persist is
+                // retried here. Never on set logging.
+                if phase == .background {
+                    if showEditPlanSheet {
+                        commitEditPlanNotes(slotID: currentExercise?.routineSlotID)
+                        persistSessionPlans()
+                    } else {
+                        retrySessionPlansIfUnsaved()
+                    }
+                }
             }
             .sheet(
                 item: $swapPickerItem,
@@ -3096,6 +3166,11 @@ struct ActiveWorkoutView: View {
         // the last thing typed before Finish is not in the History record this
         // call produces.
         commitSessionNotes()
+        // P2.1: if the session plans are unsaved, try once more first, so a
+        // Finish that then fails leaves them stored for the resume. A
+        // successful Finish clears them by design; Save Routine Changes and
+        // the record read the in-memory plans, so nothing is lost either way.
+        retrySessionPlansIfUnsaved()
         let changes = request.selectedChanges
         let routineChangesSaved =
             changes.isEmpty ? false : saveRoutineChanges(changes)
@@ -3364,6 +3439,7 @@ struct ActiveWorkoutView: View {
         swapExercise(
             planExercise: planEx, with: newEx,
             keepCardioDrafts: outcome.keepCardioDrafts)
+        refreshSessionBase(slotID: slotID)
 
         // The switch has just deleted this slot's logged sets (and possibly a
         // superset partner's, via the round-order cascade). A rest counting
@@ -3439,8 +3515,8 @@ struct ActiveWorkoutView: View {
     ///  * warm-up and technique snapshots are kept only when the switch stayed
     ///    within one tracking type, and kept techniques are re-filtered against
     ///    the switched-in exercise's compatibility rules;
-    ///  * the result is persisted immediately, so leaving and resuming the
-    ///    workout restores exactly this plan.
+    ///  * the result is persisted (with the slot's refreshed base, P2) right
+    ///    after `swapExercise`, so leaving and resuming restores exactly this plan.
     ///
     /// The routine template is never touched — apply-back stays gated behind
     /// the explicit finish option (`RoutineTemplateUpdate`).
@@ -3479,8 +3555,8 @@ struct ActiveWorkoutView: View {
                 setupNotes: newExercise.setupDefaults,
                 usesDuration: newExercise.isTimeBased)
         }
-
-        persistSessionPlans()
+        // Persisted by `refreshSessionBase` once `swapExercise` has rebuilt
+        // the slot's templates, so the switch is still one write.
     }
 
     /// - Parameter keepCardioDrafts: `ExerciseSwitchPlanAdapter.Outcome`'s

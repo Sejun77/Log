@@ -13,6 +13,9 @@ enum WorkoutExitFailure: Equatable {
     case discard
     case finish
     case routineChangesNotSaved(FinishRequest)
+    /// P2.1 — Save & Exit with session plan changes that can't be encoded.
+    /// The user chooses: stay, or leave with the last saved plans.
+    case sessionPlansNotSaved
 
     /// What follows a successful finish: nil when everything requested was
     /// saved, otherwise the routine-changes alert.
@@ -37,6 +40,7 @@ enum WorkoutExitFailure: Equatable {
         case .discard: return "Couldn’t Discard Workout"
         case .finish: return "Couldn’t Finish Workout"
         case .routineChangesNotSaved: return "Routine Not Updated"
+        case .sessionPlansNotSaved: return "Plan Changes Not Saved"
         }
     }
 
@@ -50,6 +54,8 @@ enum WorkoutExitFailure: Equatable {
             return "The workout wasn’t saved to History. You’re still in the workout with your logged sets, so you can try again."
         case .routineChangesNotSaved:
             return "Your workout was saved to History, but the routine changes couldn’t be saved. The routine is unchanged."
+        case .sessionPlansNotSaved:
+            return "Your changes to this workout’s plan couldn’t be saved. If you exit, the workout resumes with the plan as it was last saved. Your logged sets are not affected."
         }
     }
 
@@ -60,6 +66,7 @@ enum WorkoutExitFailure: Equatable {
         case .discard: return "discard"
         case .finish: return "finish"
         case .routineChangesNotSaved: return "routineChanges"
+        case .sessionPlansNotSaved: return "sessionPlans"
         }
     }
 }
