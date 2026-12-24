@@ -1,6 +1,6 @@
 # Log — Active Workout and History Editing Roadmap
 
-**Status:** Planning approved; P0 implemented and verified on branch `feature/p0-history-persistence` (not merged).  
+**Status:** Planning approved; P0 and P0.1 implemented and verified on branch `feature/p0-history-persistence` (not merged).  
 **Last consolidated:** 2026-12-24  
 **Source:** User-approved product decisions and Claude's read-only architecture audit.  
 **Purpose:** Durable source of truth for implementation, independent of chat context.
@@ -156,7 +156,8 @@ Checklist values indicate completion only when implementation and appropriate ve
 
 | Phase | Status | Branch / commit | Verification | Notes |
 |---|---|---|---|---|
-| P0 | Done (unmerged) | `feature/p0-history-persistence`, P0 commit | 2026-12-24: focused Debug tests on iPhone 17 / iOS 26.5 — `HistoryPersistenceTests` 10, `HistoryRefreshProbeTests` 3, `WorkoutLifecycleServiceTests` 17, plus callers `SessionNotesCommitTests` 10, `WorkoutExitNavigationTests` 12, `WorkoutExitFailureTests` 3, `RoutineTemplateUpdateTests` 68: all pass. Debug and Release Simulator builds succeed. | See P0 notes below |
+| P0 | Done (unmerged) | `feature/p0-history-persistence`, `6d62e2c` | 2026-12-24: focused Debug tests on iPhone 17 / iOS 26.5 — `HistoryPersistenceTests` 10, `HistoryRefreshProbeTests` 3, `WorkoutLifecycleServiceTests` 17, plus callers `SessionNotesCommitTests` 10, `WorkoutExitNavigationTests` 12, `WorkoutExitFailureTests` 3, `RoutineTemplateUpdateTests` 68: all pass. Debug and Release Simulator builds succeed. | See P0 notes below |
+| P0.1 | Done (unmerged) | `feature/p0-history-persistence`, P0.1 commit | 2026-12-24: `EndActiveSessionTests` 5 (new), `HistoryPersistenceTests` 10, `HistoryRefreshProbeTests` 3, `WorkoutLifecycleServiceTests` 17, `SessionNotesCommitTests` 10: all pass. Simulator UI checks passed (see notes). Debug and Release Simulator builds succeed. | See P0.1 notes below |
 | P1 | Not started | — | — | |
 | P2 | Not started | — | — | |
 | P3 | Not started | — | — | |
@@ -188,6 +189,24 @@ Checklist values indicate completion only when implementation and appropriate ve
   - Exercise deletion (`ExerciseDeletionService`) nullifies `WorkoutItem.exercise` in place without a bump.
   - `RoutineEditor.endActiveSessionIfAny` still finishes a workout with a silent save and no bump (left for P3).
   - The SwiftUI wiring (`onChange` on the revision, alerts) was compiled but not exercised in a UI run.
+
+### P0.1 notes (2026-12-24)
+
+- **Confirmed unsafe transition:** Routine Editor → Start New (`RoutineEditor.endActiveSessionIfAny`).
+  - It set `completedAt`, cleared rest notifications and persisted timer state **before** saving, and cleared only part of the active AppState (`sessionPlansJSON`, `activeBlockIndex` and `activeExerciseIndex` were left behind).
+  - It then ran `try? ctx.save()` and always started the new workout.
+- **Fix:** a new `WorkoutLifecycleService.endActiveSession(workoutID:in:now:save:history:)` fetches the workout by its stored `id` and reuses `finish`, so it is atomic, clears the whole active state and bumps `HistoryRevision` only on success.
+  - The editor starts the new workout only when that succeeds.
+  - Rest notification and timer clean-up and `activeGuard.endSession()` run only after success.
+  - On failure: the "Couldn’t End Workout" alert (en/ko) and a rejected haptic; the old session stays active and nothing new starts.
+  - A missing workout still only clears the stale state, as before.
+- **Related paths checked and left unchanged:** the cold-start resets in `RootTabView.checkForActiveSession` and the `BootstrapRoot` reset. They still `try? save()`, but only clear a pointer to a missing or unresumable workout: no workout data is changed and no session starts. Candidates for a later reliability pass.
+- **Simulator UI checks** (iPhone 17 / iOS 26.5, Debug, `--ui-testing` fixture data only; a temporary XCUITest plus a Debug-Simulator-only delete-failure switch, both removed before commit, 0 references in source and the Release binary):
+  - after finishing a workout, the History calendar marks today, the progress chart gains today's point and Recent Workouts lists it;
+  - Analytics (Real History) volume shows the new session (960 → 480 for the last week, running total 38,400 → 38,880);
+  - deletes from History and All Workouts remove only the chosen row;
+  - a forced delete failure shows "Couldn’t Delete Workout" in both screens, and the row stays.
+- **Limit of the UI checks:** the workout runs in the Routines tab, so returning to History or Settings also triggers `onAppear`. The on-screen checks therefore show that refresh happens, but can't isolate the revision counter from `onAppear`; `HistoryRefreshProbeTests` and `HistoryPersistenceTests` do that. The Start New failure alert was verified by unit tests only (the UI flow needs a second routine); the same alert-after-alert pattern was verified on screen for deletion.
 
 ## 8. Agent handoff rules
 

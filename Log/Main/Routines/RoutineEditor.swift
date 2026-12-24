@@ -73,6 +73,7 @@ struct RoutineEditor: View {
     @State private var blockedBlocks: [String] = []
 
     @State private var showOverrideActiveAlert = false
+    @State private var showEndSessionFailed = false
     @State private var startLinkActive = false
 
     /// Bumped whenever a block's pushed Details view disappears (i.e. the user
@@ -151,11 +152,18 @@ struct RoutineEditor: View {
         ) {
             Button("Cancel", role: .cancel) {}
             Button("Start New", role: .destructive) {
-                endActiveSessionIfAny()
-                startLinkActive = true
+                // The new workout starts only once the current one has ended.
+                if endActiveSessionIfAny() {
+                    startLinkActive = true
+                }
             }
         } message: {
             Text("Starting this routine will end your current workout.")
+        }
+        .alert("Couldn’t End Workout", isPresented: $showEndSessionFailed) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Your current workout wasn’t ended, so the new one wasn’t started. Please try again.")
         }
         .alert(
             "Can't delete while an active workout is using it",
@@ -526,50 +534,32 @@ struct RoutineEditor: View {
     }
 
 
-    private func endActiveSessionIfAny() {
-        // Preserve the active workout (non-destructive override).
-        if let id = activeGuard.activeWorkoutID {
-            // SAFE `.id == id` predicate: unlike `RoutineBlock` (no stored id →
-            // `.id` is the computed `persistentModelID`, which crashed
-            // `graph_keyPathToString`), `Workout.id` is a real stored
-            // `@Attribute(.unique) var id: UUID` and `activeWorkoutID` is a
-            // `UUID`, so SwiftData maps this key path to the stored column.
-            // Covered by `RoutineEditorDeletionTests.testFetchWorkoutByStoredID`.
-            let d = FetchDescriptor<Workout>(
-                predicate: #Predicate { $0.id == id }
-            )
-            if let w = try? ctx.fetch(d).first {
-                w.completedAt = Date()
-            }
+    /// Ends the active session before another routine starts. Returns false,
+    /// with the session still active and unchanged, when the save failed.
+    private func endActiveSessionIfAny() -> Bool {
+        let ended: WorkoutLifecycleService.EndedSession
+        do {
+            ended = try WorkoutLifecycleService.endActiveSession(
+                workoutID: activeGuard.activeWorkoutID, in: ctx)
+        } catch {
+            print("[RoutineEditor] ending the active workout failed:", error)
+            AppHaptics.play(.actionRejected)
+            showEndSessionFailed = true
+            return false
         }
 
-        // Clear persisted AppState
-        let appState = BootstrapRoot.fetchOrCreateAppState(in: ctx)
-
-        // Cancel rest notification + clear UserDefaults before resetting AppState,
-        // while we still have the IDs needed to reconstruct the stable ID.
+        // Only after the save: cancel the rest notification and clear the
+        // persisted timer, then release the in-memory session.
         var notificationIDs: [String] = []
-        if let wID = activeGuard.activeWorkoutID,
-            let slotID = appState.activeRestSlotID
-        {
+        if let wID = ended.workoutID, let slotID = ended.restSlotID {
             notificationIDs.append(
-                RestTimer.stableNotificationID(
-                    workoutID: wID, slotID: slotID
-                )
-            )
+                RestTimer.stableNotificationID(workoutID: wID, slotID: slotID))
         }
         RestTimer.clearPersistedStateAndNotifications(
             cancelNotificationIDs: notificationIDs
         )
-
-        appState.workoutState = .idle
-        appState.activeWorkoutID = nil
-        appState.activeWorkoutStartedAt = nil
-        appState.activeRestEndsAt = nil
-        appState.activeRestSlotID = nil
-        try? ctx.save()
-
         activeGuard.endSession()
+        return true
     }
 
     @MainActor

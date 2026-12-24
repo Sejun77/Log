@@ -117,6 +117,45 @@ enum WorkoutLifecycleService {
         history.didPersistChange()
     }
 
+    // MARK: - End to start another routine
+
+    /// What the caller tidies up once the session has ended: the rest
+    /// notification is identified by the workout and the rest slot.
+    struct EndedSession: Equatable {
+        var workoutID: UUID?
+        var restSlotID: UUID?
+    }
+
+    /// Ends the active session so another routine can start (Routine Editor →
+    /// Start New). It is a Finish: the workout is marked complete and every
+    /// `AppState.active*` field is cleared, in one save.
+    ///
+    /// Throws when the workout can't be fetched or the save fails. The save
+    /// is rolled back, so the session is still active and unchanged, in
+    /// memory and on disk, and the caller must not start the new workout.
+    /// A workout that no longer exists only clears the stale AppState.
+    static func endActiveSession(
+        workoutID: UUID?,
+        in ctx: ModelContext,
+        now: Date = Date(),
+        save: ModelContextSave.Save = ModelContextSave.live,
+        history: HistoryRevision = .shared
+    ) throws -> EndedSession {
+        let appState = BootstrapRoot.fetchOrCreateAppState(in: ctx)
+        let restSlotID = appState.activeRestSlotID
+        var workout: Workout?
+        if let workoutID {
+            // `Workout.id` is a stored attribute, so this predicate is safe
+            // (unlike one on the computed `persistentModelID`).
+            workout = try ctx.fetch(FetchDescriptor<Workout>(
+                predicate: #Predicate { $0.id == workoutID })).first
+        }
+        try finish(
+            workout: workout, appState: appState, in: ctx, now: now,
+            save: save, history: history)
+        return EndedSession(workoutID: workoutID, restSlotID: restSlotID)
+    }
+
     // MARK: - Delete from History
 
     enum DeleteError: Error, Equatable {
