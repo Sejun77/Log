@@ -664,12 +664,16 @@ enum RoutineTemplateUpdate {
     /// Three phases, so a failure can never leave a half-written routine:
     /// every routine object is resolved first (the only step that can throw
     /// before saving), then every slot is mutated from values captured before
-    /// any write, then one save.
+    /// any write, then one save. Mutation and save run through
+    /// `ModelContextSave.atomically`, so a failed save rolls the mutations
+    /// back: the routine is unchanged in memory as well as on disk, and a
+    /// later save (the workout's own finish, or autosave) cannot write them.
     @MainActor
     static func apply(
         _ requests: [SlotRequest],
         selected: Set<PendingChange>,
-        in ctx: ModelContext
+        in ctx: ModelContext,
+        save: ModelContextSave.Save = ModelContextSave.live
     ) throws {
         enum Work {
             case promote(RoutineExercise, Exercise, SlotRequest, withEdits: Bool)
@@ -718,65 +722,74 @@ enum RoutineTemplateUpdate {
         }
         guard !work.isEmpty else { return }
 
-        // 2) Mutate. Every value a slot is rewritten from is captured before
-        //    that slot is touched.
-        for item in work {
-            switch item {
-            case .promote(let slot, let promoted, let request, let withEdits):
-                let demotedPlan = SlotPlanBundle.capture(from: slot)
-                let result = Self.promotion(
-                    demotedExerciseID: request.originalExerciseID,
-                    demotedExerciseName: slot.exercise?.name ?? "",
-                    demotedPlan: demotedPlan,
-                    promotedExerciseID: promoted.id,
-                    appliedAlternativeID:
-                        request.sessionPlan?.appliedAlternativeID,
-                    routineAlternatives:
-                        slot.prescription?.slotAlternatives ?? [],
-                    frozenAlternatives:
-                        request.sessionPlan?.alternatives ?? [],
-                    switchTimePlan: request.switchTimePlan,
-                    planEdits: withEdits
-                        ? request.sessionPlan.map {
-                            ($0, request.sessionBaseline)
-                        } : nil)
+        // 2) Mutate and 3) save once, all or nothing. Every value a slot is
+        //    rewritten from is captured before that slot is touched.
+        try ModelContextSave.atomically(
+            in: ctx, save: save,
+            // Everything `SlotPlanBundle.apply` and the promotion write,
+            // plus `Exercise`, whose inverse relationship to the slot changes
+            // with a promotion.
+            refreshing: [
+                RoutineExercise.self, SlotPrescription.self,
+                WarmupScheme.self, WarmupStep.self, TechniquePlan.self,
+                SetTemplate.self, Exercise.self,
+            ]
+        ) {
+            for item in work {
+                switch item {
+                case .promote(let slot, let promoted, let request, let withEdits):
+                    let demotedPlan = SlotPlanBundle.capture(from: slot)
+                    let result = Self.promotion(
+                        demotedExerciseID: request.originalExerciseID,
+                        demotedExerciseName: slot.exercise?.name ?? "",
+                        demotedPlan: demotedPlan,
+                        promotedExerciseID: promoted.id,
+                        appliedAlternativeID:
+                            request.sessionPlan?.appliedAlternativeID,
+                        routineAlternatives:
+                            slot.prescription?.slotAlternatives ?? [],
+                        frozenAlternatives:
+                            request.sessionPlan?.alternatives ?? [],
+                        switchTimePlan: request.switchTimePlan,
+                        planEdits: withEdits
+                            ? request.sessionPlan.map {
+                                ($0, request.sessionBaseline)
+                            } : nil)
 
-                slot.exercise = promoted
-                SlotPlanBundle.apply(result.primaryPlan, to: slot, in: ctx)
-                // `apply` guarantees a prescription.
-                slot.prescription?.setSlotAlternatives(result.alternatives)
+                    slot.exercise = promoted
+                    SlotPlanBundle.apply(result.primaryPlan, to: slot, in: ctx)
+                    // `apply` guarantees a prescription.
+                    slot.prescription?.setSlotAlternatives(result.alternatives)
 
-            case .saveSwitchedPlan(let slot, let switched, let request, let session):
-                let alternatives = Self.savingSwitchedPlan(
-                    switchedExerciseID: switched.id,
-                    switchedExerciseName: switched.name,
-                    appliedAlternativeID: session.appliedAlternativeID,
-                    routineAlternatives:
-                        slot.prescription?.slotAlternatives ?? [],
-                    frozenAlternatives: session.alternatives,
-                    switchTimePlan: request.switchTimePlan,
-                    session: session,
-                    baseline: request.sessionBaseline)
-                // A's plan is untouched; only the list changes. A slot that
-                // somehow has no prescription gets one to hold the list.
-                if slot.prescription == nil {
-                    SlotPlanBundle.apply(
-                        SlotPlanBundle.capture(from: slot), to: slot, in: ctx)
+                case .saveSwitchedPlan(let slot, let switched, let request, let session):
+                    let alternatives = Self.savingSwitchedPlan(
+                        switchedExerciseID: switched.id,
+                        switchedExerciseName: switched.name,
+                        appliedAlternativeID: session.appliedAlternativeID,
+                        routineAlternatives:
+                            slot.prescription?.slotAlternatives ?? [],
+                        frozenAlternatives: session.alternatives,
+                        switchTimePlan: request.switchTimePlan,
+                        session: session,
+                        baseline: request.sessionBaseline)
+                    // A's plan is untouched; only the list changes. A slot that
+                    // somehow has no prescription gets one to hold the list.
+                    if slot.prescription == nil {
+                        SlotPlanBundle.apply(
+                            SlotPlanBundle.capture(from: slot), to: slot, in: ctx)
+                    }
+                    slot.prescription?.setSlotAlternatives(alternatives)
+
+                case .edit(let slot, let session, let baseline):
+                    // Same complete-plan path as a promotion: the slot's own plan
+                    // is the base, so only the edited fields change.
+                    let edited = SlotPlanBundle.overlaying(
+                        session, over: baseline,
+                        onto: SlotPlanBundle.capture(from: slot))
+                    SlotPlanBundle.apply(edited, to: slot, in: ctx)
                 }
-                slot.prescription?.setSlotAlternatives(alternatives)
-
-            case .edit(let slot, let session, let baseline):
-                // Same complete-plan path as a promotion: the slot's own plan
-                // is the base, so only the edited fields change.
-                let edited = SlotPlanBundle.overlaying(
-                    session, over: baseline,
-                    onto: SlotPlanBundle.capture(from: slot))
-                SlotPlanBundle.apply(edited, to: slot, in: ctx)
             }
         }
-
-        // 3) Save once.
-        try ctx.save()
     }
 
     /// Every live routine slot, keyed by `persistentModelID`.

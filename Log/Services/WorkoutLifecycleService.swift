@@ -30,53 +30,100 @@ enum WorkoutLifecycleService {
     /// `active*` field set so the workout remains resumable via both the
     /// in-memory `ActiveWorkoutGuard` banner and the cold-restart
     /// `RootTabView.checkForActiveSession` → `WorkoutResumeService` flow.
-    static func saveAndExit(in ctx: ModelContext) {
-        try? ctx.save()
+    ///
+    /// Throws when the save fails. Nothing is rolled back: the pending changes
+    /// are the user's own input, kept in memory for a retry (or autosave).
+    static func saveAndExit(
+        in ctx: ModelContext,
+        save: ModelContextSave.Save = ModelContextSave.live
+    ) throws {
+        try save(ctx)
     }
 
     // MARK: - Finish (terminal — mark complete)
 
-    /// Marks `workout` as completed (`completedAt = Date()`) and clears every
-    /// `AppState.active*` field plus `workoutState = .idle`. Saves the context.
+    /// Marks `workout` as completed (`completedAt = now`) and clears every
+    /// `AppState.active*` field plus `workoutState = .idle`, in one save.
     /// Returns the timestamp written, or nil when `workout` is nil.
     ///
     /// When `workout` is nil, the AppState is still cleared so a dangling
     /// resume gate cannot survive a partially-broken finish path.
+    ///
+    /// Throws when the save fails, after rolling back this call's mutations
+    /// (see `ModelContextSave.atomically`): the workout is still incomplete and
+    /// still active, in memory and on disk, so the caller can stay in it.
     @discardableResult
     static func finish(
         workout: Workout?,
         appState: AppState?,
-        in ctx: ModelContext
-    ) -> Date? {
-        guard let workout else {
+        in ctx: ModelContext,
+        now: Date = Date(),
+        save: ModelContextSave.Save = ModelContextSave.live
+    ) throws -> Date? {
+        try ModelContextSave.atomically(
+            in: ctx, save: save,
+            refreshing: [Workout.self, AppState.self]
+        ) {
+            workout?.completedAt = now
             clearActiveAppState(appState)
-            try? ctx.save()
-            return nil
         }
-        let now = Date()
-        workout.completedAt = now
-        clearActiveAppState(appState)
-        try? ctx.save()
-        return now
+        return workout == nil ? nil : now
     }
 
     // MARK: - Discard (terminal — delete)
 
     /// Deletes `workout` (if non-nil) and clears every `AppState.active*`
-    /// field plus `workoutState = .idle`. Saves the context.
+    /// field plus `workoutState = .idle`, in one save.
     ///
     /// Safe with a nil workout — still clears AppState so a stale resume
     /// gate cannot survive.
+    ///
+    /// Throws when the save fails, after rolling back the delete and the
+    /// AppState clear: the workout still exists and is still active.
     static func discard(
         workout: Workout?,
         appState: AppState?,
-        in ctx: ModelContext
-    ) {
+        in ctx: ModelContext,
+        save: ModelContextSave.Save = ModelContextSave.live
+    ) throws {
+        // The delete cascades to items, their set logs and prescription
+        // snapshots. `rollback()` traps in SwiftData on cascaded objects this
+        // context never loaded ("Unexpected backing data for snapshot
+        // creation"), which is the normal state after a relaunch, so load
+        // exactly this workout's cascade first. They are refreshed after a
+        // rollback too.
         if let workout {
-            ctx.delete(workout)
+            loadCascade(of: workout)
         }
-        clearActiveAppState(appState)
-        try? ctx.save()
+        try ModelContextSave.atomically(
+            in: ctx, save: save,
+            refreshing: [
+                Workout.self, WorkoutItem.self, SetLog.self,
+                PlannedPrescriptionSnapshot.self, AppState.self,
+                // The cascade nullifies `Exercise.workoutItems` entries.
+                Exercise.self,
+            ]
+        ) {
+            if let workout {
+                ctx.delete(workout)
+            }
+            clearActiveAppState(appState)
+        }
+    }
+
+    /// Touches every object `Workout`'s cascade delete reaches, so each is a
+    /// loaded model before the delete. Kept in step with the `.cascade`
+    /// relationships on `Workout` and `WorkoutItem`; pinned by
+    /// `testDiscardSaveFailureInAContextThatNeverLoadedTheSets`.
+    private static func loadCascade(of workout: Workout) {
+        // Reading a stored property loads the object; reading only its
+        // identifier does not (the snapshot still trapped that way).
+        for item in workout.items {
+            for log in item.setLogs {
+                _ = log.reps
+            }
+            _ = item.plannedPrescriptionSnapshot?.sets
+        }
     }
 
     // MARK: - Shared AppState clear
