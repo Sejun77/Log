@@ -222,6 +222,7 @@ Checklist values indicate completion only when implementation and appropriate ve
   - P1: copy B opened with the P1 schema (lightweight migration). Dump **byte-identical** to the baseline (SHA-256 `fa4db057…`); SQLite figures identical; the four new columns exist with 0 non-null values. The same held for copy E under the optimized build.
   - App: the P1 Debug app was launched once in the Simulator on copy D (Simulator's own store set aside and restored byte-identical afterwards). It opened normally with the real routines; afterwards the store still had identical counts and sums and 0 values in the new columns.
   - Expected noise: "Persistence-1634 … now running on Persistence-1526" (phone-written store opened by the Simulator), see memory note on store versions. Rehearsal stores must never go back to the phone.
+- **Pre-existing disconnected records (not a P1 regression, not modified):** 5 workout items without a workout (1 set and 1 snapshot each) and 207 sets without an item; identical before and after migration. Full report: `docs/roadmaps/p1-migration-verification-2026-12-24.md`.
 - **Risks / notes for later phases:**
   - `LogTests` doesn't compile in the Release configuration (a pre-existing Debug-only type, `MainThreadStallMonitor`); the optimized check used Debug with `-O` instead.
   - Older builds opening a P1 store: lightweight migration is one-way. A pre-P1 build installed over a P1 store would likely fail to open it; treat downgrades as unsupported and keep the backup procedure.
