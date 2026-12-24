@@ -1597,15 +1597,36 @@ struct ActiveWorkoutView: View {
     }
 
     /// Encodes `sessionPlans` to JSON and writes it to AppState.
+    ///
+    /// P2: an encoding failure no longer replaces the stored plans with nil
+    /// (it used to, through `try?`), and a failure is logged. A failed save
+    /// stays pending for the next one; see `SessionPrescription.persist`.
     private func persistSessionPlans() {
-        let appState = BootstrapRoot.fetchOrCreateAppState(in: ctx)
-        let stringKeyed = Dictionary(
-            uniqueKeysWithValues: sessionPlans.map { ($0.key.uuidString, $0.value) }
-        )
-        appState.sessionPlansJSON =
-            (try? JSONEncoder().encode(stringKeyed))
-            .flatMap { String(data: $0, encoding: .utf8) }
-        try? ctx.save()
+        do {
+            try SessionPrescription.persist(sessionPlans, in: ctx)
+        } catch {
+            print("[ActiveWorkout] persisting session plans failed: \(error)")
+        }
+    }
+
+    /// P2 — restores each slot's frozen base prescription, or freezes one for
+    /// a slot that has none (a new workout, or a session saved by an earlier
+    /// build), and persists only when something was frozen. After this, a
+    /// routine edited mid-workout can't change this session's plan.
+    private func freezeOrRestoreSessionBases() {
+        if SessionPrescription.freezeOrRestore(plan: &plan, sessionPlans: &sessionPlans) {
+            persistSessionPlans()
+        }
+    }
+
+    /// P2 — re-freezes one slot's base after an exercise switch, once its
+    /// snapshots and templates describe the switched-in exercise, and persists.
+    private func refreshSessionBase(slotID: UUID) {
+        if let (bi, ei) = findSlotIndex(in: plan, routineSlotID: slotID) {
+            sessionPlans[slotID]?.basePlan = SessionPrescription.capture(
+                plan.blocks[bi].exercises[ei])
+        }
+        persistSessionPlans()
     }
 
     /// Overlays session plans from AppState.sessionPlansJSON onto the current
@@ -1614,23 +1635,16 @@ struct ActiveWorkoutView: View {
     /// Stale keys (slot IDs not present in the current plan) are silently ignored.
     private func restoreSessionPlansFromAppState() {
         let appState = BootstrapRoot.fetchOrCreateAppState(in: ctx)
-        guard let json = appState.sessionPlansJSON,
-              let data = json.data(using: .utf8)
-        else { return }
+        guard let json = appState.sessionPlansJSON else { return }
 
         let validSlotIDs = Set(
             plan.blocks.flatMap { $0.exercises.map(\.routineSlotID) }
         )
 
-        if let decoded = try? JSONDecoder().decode(
-            [String: SessionPlan].self, from: data
-        ) {
-            for (keyStr, sp) in decoded {
-                guard let slotID = UUID(uuidString: keyStr),
-                      validSlotIDs.contains(slotID)
-                else { continue }
-                sessionPlans[slotID] = sp
-            }
+        // P2: per-slot tolerant decode (one unreadable entry used to drop
+        // every slot's edits).
+        for (slotID, sp) in SessionPrescription.decode(json, validSlotIDs: validSlotIDs) {
+            sessionPlans[slotID] = sp
         }
     }
 
@@ -2751,6 +2765,8 @@ struct ActiveWorkoutView: View {
                 initializeSessionPlans()
                 // 0a) overlay persisted session plans (cold resume — takes precedence)
                 restoreSessionPlansFromAppState()
+                // P2: restore (or freeze) each slot's complete base plan.
+                freezeOrRestoreSessionBases()
                 // 0b) restore cursor position from AppState (cold resume)
                 restorePositionFromAppState()
                 // 0c) load last-performance prefill suggestions (Slice 2) so
@@ -3364,6 +3380,7 @@ struct ActiveWorkoutView: View {
         swapExercise(
             planExercise: planEx, with: newEx,
             keepCardioDrafts: outcome.keepCardioDrafts)
+        refreshSessionBase(slotID: slotID)
 
         // The switch has just deleted this slot's logged sets (and possibly a
         // superset partner's, via the round-order cascade). A rest counting
@@ -3439,8 +3456,8 @@ struct ActiveWorkoutView: View {
     ///  * warm-up and technique snapshots are kept only when the switch stayed
     ///    within one tracking type, and kept techniques are re-filtered against
     ///    the switched-in exercise's compatibility rules;
-    ///  * the result is persisted immediately, so leaving and resuming the
-    ///    workout restores exactly this plan.
+    ///  * the result is persisted (with the slot's refreshed base, P2) right
+    ///    after `swapExercise`, so leaving and resuming restores exactly this plan.
     ///
     /// The routine template is never touched — apply-back stays gated behind
     /// the explicit finish option (`RoutineTemplateUpdate`).
@@ -3479,8 +3496,8 @@ struct ActiveWorkoutView: View {
                 setupNotes: newExercise.setupDefaults,
                 usesDuration: newExercise.isTimeBased)
         }
-
-        persistSessionPlans()
+        // Persisted by `refreshSessionBase` once `swapExercise` has rebuilt
+        // the slot's templates, so the switch is still one write.
     }
 
     /// - Parameter keepCardioDrafts: `ExerciseSwitchPlanAdapter.Outcome`'s
