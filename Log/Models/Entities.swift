@@ -1120,6 +1120,11 @@ final class SetLog {
     /// `HRZone` raw value ("z1"…"z5").
     var hrZoneRaw: String? = nil
 
+    /// Position in the workout's cross-exercise chronological set order.
+    /// Additive (P1): nil on every existing set; see `SetSequence` for the
+    /// timestamp fallback.
+    var sequence: Int? = nil
+
     var kind: SetKind {
         get { SetKind(rawValue: kindRaw) ?? .working }
         set { kindRaw = newValue.rawValue }
@@ -1189,6 +1194,18 @@ final class WorkoutItem {
     var sourceBlockIsSuperset: Bool? = nil
     var sourceBlockOrder: Int? = nil
     var sourceExerciseOrderInBlock: Int? = nil
+
+    // Additive (P1). Nil on every existing item; see `groupItemsBySourceBlock`
+    // and `WorkoutItemStatus` for the legacy fallbacks.
+    /// The exercise's position in the workout's final session order.
+    var sessionOrder: Int? = nil
+    /// `WorkoutItemStatus` raw value; nil means no recorded status.
+    var statusRaw: String? = nil
+
+    /// Nil for a legacy item or an unrecognized raw value.
+    var status: WorkoutItemStatus? {
+        statusRaw.flatMap(WorkoutItemStatus.init(rawValue:))
+    }
 
     init(exercise: Exercise, setLogs: [SetLog]) {
         self.exercise = exercise

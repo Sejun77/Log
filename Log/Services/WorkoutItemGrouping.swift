@@ -75,6 +75,12 @@ struct WorkoutItemGroup: Identifiable {
 ///     `sourceExerciseOrderInBlock ?? Int.max`, stable — preserves
 ///     intra-block authoring order; legacy nil falls last.
 ///
+/// Session order (P1): when **every** item has a `sessionOrder`, outer groups
+/// are sorted by their lowest member `sessionOrder` instead (stable), and
+/// superset members keep their authoring order. If any item lacks one (every
+/// existing workout), the rule above applies unchanged, so a workout that holds
+/// both kinds of item is never half-sorted by each key.
+///
 /// Pure function — no SwiftData mutation, no `ctx.save()`, no side
 /// effects. Safe to call from a View `body` and from tests.
 func groupItemsBySourceBlock(
@@ -124,6 +130,17 @@ func groupItemsBySourceBlock(
             return a.offset < b.offset
         }
         groups[i].items = stable.map(\.element)
+    }
+
+    if !items.isEmpty, items.allSatisfy({ $0.sessionOrder != nil }) {
+        func key(_ g: WorkoutItemGroup) -> Int {
+            g.items.compactMap(\.sessionOrder).min() ?? Int.max
+        }
+        return groups.enumerated().sorted { a, b in
+            let aOrder = key(a.element), bOrder = key(b.element)
+            if aOrder != bOrder { return aOrder < bOrder }
+            return a.offset < b.offset
+        }.map(\.element)
     }
 
     // Stable outer sort by sourceBlockOrder.

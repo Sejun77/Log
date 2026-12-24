@@ -39,6 +39,11 @@ final class AppState {
     /// Current exercise index in the active workout.
     var activeExerciseIndex: Int?
 
+    /// Reserved for the active session's exercise layout (order, added and
+    /// skipped exercises). Additive (P1): nil, the only value written so far,
+    /// means the routine's own layout, which is how every session is built.
+    var sessionLayoutJSON: String? = nil
+
     // MARK: - Computed
 
     var workoutState: WorkoutLifecycleState {

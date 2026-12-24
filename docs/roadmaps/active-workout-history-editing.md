@@ -1,6 +1,6 @@
 # Log — Active Workout and History Editing Roadmap
 
-**Status:** P0 and P0.1 merged into `main` (merge `57e171f`, 2026-12-24); P1 not started.  
+**Status:** P0 and P0.1 merged into `main` (merge `57e171f`, 2026-12-24); P1 implemented and verified on branch `feature/p1-history-schema` (not merged).  
 **Last consolidated:** 2026-12-24  
 **Source:** User-approved product decisions and Claude's read-only architecture audit.  
 **Purpose:** Durable source of truth for implementation, independent of chat context.
@@ -98,7 +98,7 @@ Checklist values indicate completion only when implementation and appropriate ve
 ### Milestone 1 — Persistence foundations
 
 - [x] **P0 — History refresh & deletion safety:** Probe in-place edit refresh; implement simplest reliable invalidation; replace silent deletion saves with safe atomic error-handled path. No schema changes. Verify forced save failures, fresh-context rollback, and affected derived views.
-- [ ] **P1 — Additive schema & compatibility:** Optional session layout / item order / item status / set sequence fields with legacy fallbacks; test old data and migration against disposable copy of backup, never real store.
+- [x] **P1 — Additive schema & compatibility:** Optional session layout / item order / item status / set sequence fields with legacy fallbacks; test old data and migration against disposable copy of backup, never real store.
 - [ ] **P2 — Full session plan persistence:** Full payload in session JSON (backward-compatible) survives cold resume; reconcile quick editor and complete plan.
 - [ ] **P3 — Finish → History correctness:** Write final session prescription, group order, set sequence and exercise completion state; create zero-set skipped/untouched items at Finish; handle every finish path, and preserve legacy analytics/prefill semantics.
 
@@ -158,7 +158,7 @@ Checklist values indicate completion only when implementation and appropriate ve
 |---|---|---|---|---|
 | P0 | Done, merged | `6d62e2c`, merged in `57e171f` | 2026-12-24: focused Debug tests on iPhone 17 / iOS 26.5 — `HistoryPersistenceTests` 10, `HistoryRefreshProbeTests` 3, `WorkoutLifecycleServiceTests` 17, plus callers `SessionNotesCommitTests` 10, `WorkoutExitNavigationTests` 12, `WorkoutExitFailureTests` 3, `RoutineTemplateUpdateTests` 68: all pass. Debug and Release Simulator builds succeed. | See P0 notes below |
 | P0.1 | Done, merged | `2e949a3`, merged in `57e171f` | 2026-12-24: `EndActiveSessionTests` 5 (new), `HistoryPersistenceTests` 10, `HistoryRefreshProbeTests` 3, `WorkoutLifecycleServiceTests` 17, `SessionNotesCommitTests` 10: all pass. Simulator UI checks passed (see notes). Debug and Release Simulator builds succeed. | See P0.1 notes below |
-| P1 | Not started | — | — | |
+| P1 | Done (unmerged) | `feature/p1-history-schema`, P1 commit | 2026-12-24: `HistorySchemaCompatibilityTests` 10 (new) pass in Debug; with the Swift optimizer (`-O`, whole module) `HistorySchemaCompatibilityTests`, `WorkoutItemGroupingTests`, `WorkoutResumeServiceTests`, `WorkoutSummaryTests` and the rehearsal: 55 pass. Migration rehearsal on disposable copies of backup `LogContainer_2026_12_24_1009`: identical before/after. Debug and Release Simulator builds succeed. | See P1 notes below |
 | P2 | Not started | — | — | |
 | P3 | Not started | — | — | |
 | P4 | Not started | — | — | |
@@ -207,6 +207,26 @@ Checklist values indicate completion only when implementation and appropriate ve
   - deletes from History and All Workouts remove only the chosen row;
   - a forced delete failure shows "Couldn’t Delete Workout" in both screens, and the row stays.
 - **Limit of the UI checks:** the workout runs in the Routines tab, so returning to History or Settings also triggers `onAppear`. The on-screen checks therefore show that refresh happens, but can't isolate the revision counter from `onAppear`; `HistoryRefreshProbeTests` and `HistoryPersistenceTests` do that. The Start New failure alert was verified by unit tests only (the UI flow needs a second routine); the same alert-after-alert pattern was verified on screen for deletion.
+
+### P1 notes (2026-12-24)
+
+- **Fields (all optional, default nil, no renames or removals):** `AppState.sessionLayoutJSON: String?`, `WorkoutItem.sessionOrder: Int?`, `WorkoutItem.statusRaw: String?`, `SetLog.sequence: Int?`. New `WorkoutItemStatus` enum (`completed`, `partial`, `skipped`) and a read-only `WorkoutItem.status` (nil for nil or an unknown raw value; the raw value is kept as stored). Nothing writes the new fields yet, and no existing record is back-filled.
+- **Fallbacks:**
+  - `sessionLayoutJSON`: not read anywhere; sessions and resume use the routine layout whatever it holds (pinned by a test).
+  - `sessionOrder`: `groupItemsBySourceBlock` sorts groups by it **only when every item has one** (group key = lowest member value; superset members keep authoring order). Any nil → the unchanged `sourceBlockOrder` rule, so a mixed workout is never half-sorted.
+  - `statusRaw`: nothing presents it yet; History is unchanged.
+  - `sequence`: new `SetSequence.chronological` uses it only when every set has one, otherwise `timestamp`; ties keep input order. Not yet called by any screen (P5/P9 will).
+- **Migration rehearsal** (`LogTests/MigrationRehearsalTests`, opt-in via `TEST_RUNNER_LOG_REHEARSAL_STORE`/`_OUT`, refuses paths under `Documents/Backup`):
+  - Source: backup `LogContainer_2026_12_24_1009`, hash-verified intact before and after; only copies under the session scratchpad were opened. Nothing was copied to the phone.
+  - Baseline: the pre-P1 build dumped copy A (counts of all 15 entities, orphan/reachability counts, every workout's grouped item order, snapshot values, every set's values, routine block/slot order, exercise order, AppState). SQLite on untouched copy C: integrity ok; 231 workouts, 1135 items, 3771 sets, 14 routines, 56 exercises, 64 slots, 540 snapshots; sum reps 37066, sum weight 114989.952; 5 orphan items, 207 orphan sets (pre-existing, unchanged).
+  - P1: copy B opened with the P1 schema (lightweight migration). Dump **byte-identical** to the baseline (SHA-256 `fa4db057…`); SQLite figures identical; the four new columns exist with 0 non-null values. The same held for copy E under the optimized build.
+  - App: the P1 Debug app was launched once in the Simulator on copy D (Simulator's own store set aside and restored byte-identical afterwards). It opened normally with the real routines; afterwards the store still had identical counts and sums and 0 values in the new columns.
+  - Expected noise: "Persistence-1634 … now running on Persistence-1526" (phone-written store opened by the Simulator), see memory note on store versions. Rehearsal stores must never go back to the phone.
+- **Risks / notes for later phases:**
+  - `LogTests` doesn't compile in the Release configuration (a pre-existing Debug-only type, `MainThreadStallMonitor`); the optimized check used Debug with `-O` instead.
+  - Older builds opening a P1 store: lightweight migration is one-way. A pre-P1 build installed over a P1 store would likely fail to open it; treat downgrades as unsupported and keep the backup procedure.
+  - Writers (P3/P5/P9) must set `sessionOrder` / `sequence` on **every** item / set of a workout, or the all-or-nothing rule falls back to legacy order.
+  - The rehearsal used Simulator Core Data (Persistence-1526); the phone runs a newer one. A real-device migration is first exercised on install; back up first as usual.
 
 ## 8. Agent handoff rules
 
