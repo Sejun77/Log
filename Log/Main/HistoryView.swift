@@ -231,7 +231,8 @@ struct HistoryView: View {
     private func earliestWorkoutDate(for exerciseID: UUID) -> Date? {
         workouts
             .filter { w in
-                w.items.contains { $0.exercise?.id == exerciseID }
+                // P3: a skipped exercise wasn't performed that day.
+                w.items.contains { $0.exercise?.id == exerciseID && $0.status != .skipped }
             }
             .map(\.date)
             .min()
@@ -1020,11 +1021,19 @@ struct WorkoutDetailView: View {
         // sets ("1. Working Set"). Resolved once per item, not per row: every
         // row under one item belongs to the same exercise.
         let itemIsCardio = HistorySetRowLabel.isCardio(item)
+        // P3: "Skipped" / "No sets logged" for an empty item, "Partially
+        // Completed" above a partial item's sets; see `HistoryItemStatusLabel`.
+        let statusKey = HistoryItemStatusLabel.key(for: item)
         if logs.isEmpty {
-            Text("No sets logged")
+            Text(LocalizedStringKey(statusKey ?? "No sets logged"))
                 .font(.dsBodySecondary)
                 .foregroundStyle(.secondary)
         } else {
+            if let statusKey {
+                Text(LocalizedStringKey(statusKey))
+                    .font(.dsBodySecondary)
+                    .foregroundStyle(.secondary)
+            }
             ForEach(logs, id: \.id) { log in
                 // Cardio Slice 4 patch: the row is a VStack so recorded cardio
                 // metrics can sit on their own grouped lines beneath it. A set

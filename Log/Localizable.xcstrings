@@ -64,6 +64,17 @@
         }
       }
     },
+    "Partially Completed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "일부 완료"
+          }
+        }
+      }
+    },
     "Plan Changes Not Saved" : {
       "localizations" : {
         "ko" : {
@@ -100,6 +111,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "루틴이 업데이트되지 않았습니다"
+          }
+        }
+      }
+    },
+    "Skipped" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "건너뜀"
           }
         }
       }

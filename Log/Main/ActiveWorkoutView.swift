@@ -1608,7 +1608,11 @@ struct ActiveWorkoutView: View {
     /// succeeds. Never called from set logging.
     @discardableResult
     private func persistSessionPlans() -> Bool {
-        SessionPrescription.persist(sessionPlans, in: ctx, state: &sessionPlanSave)
+        let stored = SessionPrescription.persist(sessionPlans, in: ctx, state: &sessionPlanSave)
+        // P3: so a Finish from the Routine Editor records these, not the
+        // older stored plans.
+        activeGuard.unsavedSessionPlans = stored ? nil : sessionPlans
+        return stored
     }
 
     /// P2.1 — persists again only when the last persist failed. Used by the
@@ -2738,6 +2742,8 @@ struct ActiveWorkoutView: View {
                 if failure == .sessionPlansNotSaved {
                     Button("Stay", role: .cancel) {}
                     Button("Exit Anyway", role: .destructive) {
+                        // The user chose the last saved plans.
+                        activeGuard.unsavedSessionPlans = nil
                         saveAndExit(ignoringSessionPlans: true)
                     }
                 } else {
@@ -3179,8 +3185,20 @@ struct ActiveWorkoutView: View {
         let appState = BootstrapRoot.fetchOrCreateAppState(in: ctx)
         let completedAt: Date?
         do {
+            // P3: the History record (final prescriptions, every exercise
+            // with its status and order, set sequence) is written inside
+            // Finish's own save, from the session's in-memory plan.
+            let finalPlan = plan
+            let finalSessionPlans = sessionPlans
+            let finishing = workout
             completedAt = try WorkoutLifecycleService.finish(
-                workout: workout, appState: appState, in: ctx
+                workout: workout, appState: appState, in: ctx,
+                finalize: finishing.map { w in
+                    {
+                        WorkoutFinalizer.finalize(
+                            w, plan: finalPlan, sessionPlans: finalSessionPlans, in: ctx)
+                    }
+                }
             )
         } catch {
             // Rolled back: the workout is still incomplete and still active,
