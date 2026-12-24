@@ -1,6 +1,6 @@
 # Log — Active Workout and History Editing Roadmap
 
-**Status:** Planning approved; P0 and P0.1 implemented and verified on branch `feature/p0-history-persistence` (not merged).  
+**Status:** P0 and P0.1 merged into `main` (merge `57e171f`, 2026-12-24); P1 not started.  
 **Last consolidated:** 2026-12-24  
 **Source:** User-approved product decisions and Claude's read-only architecture audit.  
 **Purpose:** Durable source of truth for implementation, independent of chat context.
@@ -156,8 +156,8 @@ Checklist values indicate completion only when implementation and appropriate ve
 
 | Phase | Status | Branch / commit | Verification | Notes |
 |---|---|---|---|---|
-| P0 | Done (unmerged) | `feature/p0-history-persistence`, `6d62e2c` | 2026-12-24: focused Debug tests on iPhone 17 / iOS 26.5 — `HistoryPersistenceTests` 10, `HistoryRefreshProbeTests` 3, `WorkoutLifecycleServiceTests` 17, plus callers `SessionNotesCommitTests` 10, `WorkoutExitNavigationTests` 12, `WorkoutExitFailureTests` 3, `RoutineTemplateUpdateTests` 68: all pass. Debug and Release Simulator builds succeed. | See P0 notes below |
-| P0.1 | Done (unmerged) | `feature/p0-history-persistence`, P0.1 commit | 2026-12-24: `EndActiveSessionTests` 5 (new), `HistoryPersistenceTests` 10, `HistoryRefreshProbeTests` 3, `WorkoutLifecycleServiceTests` 17, `SessionNotesCommitTests` 10: all pass. Simulator UI checks passed (see notes). Debug and Release Simulator builds succeed. | See P0.1 notes below |
+| P0 | Done, merged | `6d62e2c`, merged in `57e171f` | 2026-12-24: focused Debug tests on iPhone 17 / iOS 26.5 — `HistoryPersistenceTests` 10, `HistoryRefreshProbeTests` 3, `WorkoutLifecycleServiceTests` 17, plus callers `SessionNotesCommitTests` 10, `WorkoutExitNavigationTests` 12, `WorkoutExitFailureTests` 3, `RoutineTemplateUpdateTests` 68: all pass. Debug and Release Simulator builds succeed. | See P0 notes below |
+| P0.1 | Done, merged | `2e949a3`, merged in `57e171f` | 2026-12-24: `EndActiveSessionTests` 5 (new), `HistoryPersistenceTests` 10, `HistoryRefreshProbeTests` 3, `WorkoutLifecycleServiceTests` 17, `SessionNotesCommitTests` 10: all pass. Simulator UI checks passed (see notes). Debug and Release Simulator builds succeed. | See P0.1 notes below |
 | P1 | Not started | — | — | |
 | P2 | Not started | — | — | |
 | P3 | Not started | — | — | |
