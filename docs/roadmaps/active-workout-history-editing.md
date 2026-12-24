@@ -1,6 +1,6 @@
 # Log — Active Workout and History Editing Roadmap
 
-**Status:** P0 and P0.1 merged into `main` (merge `57e171f`), P1 merged (merge `c14d786`), 2026-12-24; P2 and P2.1 merged (merge `68a3cb0`), 2026-12-24. P3 implemented and verified on branch `feature/p3-history-snapshots` (not merged).  
+**Status:** P0 and P0.1 merged into `main` (merge `57e171f`), P1 merged (merge `c14d786`), 2026-12-24; P2 and P2.1 merged (merge `68a3cb0`), 2026-12-24. P3 merged (merge `57124e9`), 2026-12-24. **Milestone 1 complete.** P4 not started (branch `feature/p4-active-prescription-editor`).  
 **Last consolidated:** 2026-12-24  
 **Source:** User-approved product decisions and Claude's read-only architecture audit.  
 **Purpose:** Durable source of truth for implementation, independent of chat context.
@@ -95,7 +95,7 @@ Audit-recommended details (subject to code verification):
 
 Checklist values indicate completion only when implementation and appropriate verification evidence are documented.
 
-### Milestone 1 — Persistence foundations
+### Milestone 1 — Persistence foundations (complete, 2026-12-24)
 
 - [x] **P0 — History refresh & deletion safety:** Probe in-place edit refresh; implement simplest reliable invalidation; replace silent deletion saves with safe atomic error-handled path. No schema changes. Verify forced save failures, fresh-context rollback, and affected derived views.
 - [x] **P1 — Additive schema & compatibility:** Optional session layout / item order / item status / set sequence fields with legacy fallbacks; test old data and migration against disposable copy of backup, never real store.
@@ -160,7 +160,7 @@ Checklist values indicate completion only when implementation and appropriate ve
 | P0.1 | Done, merged | `2e949a3`, merged in `57e171f` | 2026-12-24: `EndActiveSessionTests` 5 (new), `HistoryPersistenceTests` 10, `HistoryRefreshProbeTests` 3, `WorkoutLifecycleServiceTests` 17, `SessionNotesCommitTests` 10: all pass. Simulator UI checks passed (see notes). Debug and Release Simulator builds succeed. | See P0.1 notes below |
 | P1 | Done, merged | `e34cce4` (+ report `3efc717`), merged in `c14d786` | 2026-12-24: `HistorySchemaCompatibilityTests` 10 (new) pass in Debug; with the Swift optimizer (`-O`, whole module) `HistorySchemaCompatibilityTests`, `WorkoutItemGroupingTests`, `WorkoutResumeServiceTests`, `WorkoutSummaryTests` and the rehearsal: 55 pass. Migration rehearsal on disposable copies of backup `LogContainer_2026_12_24_1009`: identical before/after. Debug and Release Simulator builds succeed. | See P1 notes below |
 | P2 | Merged | P2 `0a6a775`, P2.1 `958f725`; merge `68a3cb0` (pushed) | 2026-12-24: `SessionPrescriptionTests` 15 (new) plus 15 related classes (switch, resume, session plan, alternatives, routine update, lifecycle): 412 tests pass in Debug. With `-O` (whole module): 114 tests pass. Debug and Release Simulator builds succeed. Simulator start/resume check passed (see notes). P2.1: `SessionPrescriptionTests` 23 (8 new); 18 classes, 489 tests pass in Debug; 80 tests pass with `-O`; Debug and Release builds succeed. | See P2 and P2.1 notes below |
-| P3 | Done (unmerged) | `feature/p3-history-snapshots`: `70207cd` + presentation fix | 2026-12-24: `WorkoutFinalizerTests` 14 (new) plus 34 related classes (lifecycle, History, summary, grouping, analytics, prefill, CSV, switch, resume, session plans, localization): 782 tests pass in Debug. With `-O` (whole module), 10 classes: 138 pass. Debug and Release Simulator builds succeed. Presentation fix: `HistoryItemStatusLabelTests` 6 (new) with 6 related classes, 183 pass in Debug; 20 pass with `-O`; both builds succeed. | See P3 notes below |
+| P3 | Merged | `70207cd`, presentation fix `c93f5e7`; merge `57124e9` (pushed) | 2026-12-24: `WorkoutFinalizerTests` 14 (new) plus 34 related classes (lifecycle, History, summary, grouping, analytics, prefill, CSV, switch, resume, session plans, localization): 782 tests pass in Debug. With `-O` (whole module), 10 classes: 138 pass. Debug and Release Simulator builds succeed. Presentation fix: `HistoryItemStatusLabelTests` 6 (new) with 6 related classes, 183 pass in Debug; 20 pass with `-O`; both builds succeed. | See P3 notes below |
 | P4 | Not started | — | — | |
 | P5 | Not started | — | — | |
 | P6 | Not started | — | — | |
@@ -172,6 +172,23 @@ Checklist values indicate completion only when implementation and appropriate ve
 | P11b | Not started | — | — | |
 | P11c | Not started | — | — | |
 | P11d | Not started | — | — | |
+
+### Milestone 1 summary (complete, 2026-12-24)
+
+| Phase | Merge | Key evidence |
+|---|---|---|
+| P0 / P0.1 | `57e171f` | History refresh revision; atomic deletion and Routine Editor end; forced-failure tests; Simulator UI checks |
+| P1 | `c14d786` | Optional fields; migration rehearsal on disposable copies of backup `LogContainer_2026_12_24_1009`, dumps byte-identical before/after |
+| P2 / P2.1 | `68a3cb0` | Complete session prescription in session JSON; cold-resume Simulator check; unsaved banner, Retry, exit safeguards |
+| P3 | `57124e9` | Final prescriptions, every exercise with status and order, set sequence, inside Finish's single save; both finish paths |
+
+- **Last verification:** P3 782 Debug tests over 35 classes, 138 with `-O`; the presentation fix added 183 Debug and 20 `-O` tests. The merged tree is identical to the tested commit. Debug and Release Simulator builds succeed.
+- **Limitations carried forward:**
+  - **Device:** none of P0–P3 is installed; the real `Gym.Log` still runs `84bb75a`. The first device install will run the P1 lightweight migration on the newer Core Data framework: back up first and treat downgrades as unsupported.
+  - **Not seen on screen:** the P2.1 unsaved banner and alert and P3's "Skipped" / "Partially Completed" History labels were verified by tests only.
+  - **Release tests:** `LogTests` doesn't compile in the Release configuration (Debug-only `MainThreadStallMonitor`); optimized checks use Debug with `-O`.
+  - **Not done by P3:** sequence follows the latest re-logging time. A never-logged exercise deleted mid-workout gets no item. Pre-existing disconnected records (5 items, 207 sets) are untouched.
+  - **Cold-start resets:** `RootTabView.checkForActiveSession` / `BootstrapRoot` still use `try? save()` (stale-pointer clean-ups only).
 
 ### P0 notes (2026-12-24)
 
