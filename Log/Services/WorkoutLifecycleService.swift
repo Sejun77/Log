@@ -53,6 +53,11 @@ enum WorkoutLifecycleService {
     /// (see `ModelContextSave.atomically`): the workout is still incomplete and
     /// still active, in memory and on disk, so the caller can stay in it.
     /// `history` moves forward only after the save succeeded.
+    ///
+    /// P3: `finalize` writes the History record (`WorkoutFinalizer.finalize`:
+    /// final prescriptions, every exercise's item and status, exercise order,
+    /// set sequence). It runs inside the same save, so a failed Finish rolls
+    /// it back with the completion and nothing of it is left half-written.
     @discardableResult
     static func finish(
         workout: Workout?,
@@ -60,12 +65,23 @@ enum WorkoutLifecycleService {
         in ctx: ModelContext,
         now: Date = Date(),
         save: ModelContextSave.Save = ModelContextSave.live,
-        history: HistoryRevision = .shared
+        history: HistoryRevision = .shared,
+        finalize: (() -> Void)? = nil
     ) throws -> Date? {
+        // Finalizing reads (and may replace) the items' sets and snapshots.
+        // Rollback traps on cascaded objects the context never loaded, so
+        // load them first, as `discard` does.
+        if finalize != nil, let workout {
+            loadCascade(of: workout)
+        }
         try ModelContextSave.atomically(
             in: ctx, save: save,
-            refreshing: [Workout.self, AppState.self]
+            refreshing: finalize == nil
+                ? [Workout.self, AppState.self]
+                : [Workout.self, WorkoutItem.self, SetLog.self,
+                   PlannedPrescriptionSnapshot.self, AppState.self, Exercise.self]
         ) {
+            finalize?()
             workout?.completedAt = now
             clearActiveAppState(appState)
         }
@@ -134,12 +150,20 @@ enum WorkoutLifecycleService {
     /// is rolled back, so the session is still active and unchanged, in
     /// memory and on disk, and the caller must not start the new workout.
     /// A workout that no longer exists only clears the stale AppState.
+    ///
+    /// P3: the History record is written as for a Finish from the Active
+    /// Workout screen (`WorkoutFinalizer`), from the live in-memory plan when
+    /// there is one (`livePlan`), else the cold-resume rebuild, and from the
+    /// session plans the screen couldn't store (`unsavedSessionPlans`, P2.1)
+    /// or else the stored ones.
     static func endActiveSession(
         workoutID: UUID?,
         in ctx: ModelContext,
         now: Date = Date(),
         save: ModelContextSave.Save = ModelContextSave.live,
-        history: HistoryRevision = .shared
+        history: HistoryRevision = .shared,
+        livePlan: WorkoutPlan? = nil,
+        unsavedSessionPlans: [UUID: SessionPlan]? = nil
     ) throws -> EndedSession {
         let appState = BootstrapRoot.fetchOrCreateAppState(in: ctx)
         let restSlotID = appState.activeRestSlotID
@@ -150,9 +174,19 @@ enum WorkoutLifecycleService {
             workout = try ctx.fetch(FetchDescriptor<Workout>(
                 predicate: #Predicate { $0.id == workoutID })).first
         }
+        var finalize: (() -> Void)?
+        if let workout {
+            let session = WorkoutFinalizer.storedSession(
+                for: workout, livePlan: livePlan,
+                unsavedSessionPlans: unsavedSessionPlans, appState: appState, in: ctx)
+            finalize = {
+                WorkoutFinalizer.finalize(
+                    workout, plan: session.plan, sessionPlans: session.sessionPlans, in: ctx)
+            }
+        }
         try finish(
             workout: workout, appState: appState, in: ctx, now: now,
-            save: save, history: history)
+            save: save, history: history, finalize: finalize)
         return EndedSession(workoutID: workoutID, restSlotID: restSlotID)
     }
 

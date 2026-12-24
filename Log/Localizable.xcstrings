@@ -104,6 +104,16 @@
         }
       }
     },
+    "Skipped" : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "건너뜀"
+          }
+        }
+      }
+    },
     "Stay" : {
       "localizations" : {
         "ko" : {

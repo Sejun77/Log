@@ -9,7 +9,10 @@ import Foundation
 /// per render and look up by `workout.id`) and unit-testable in isolation.
 ///
 /// Counting rules:
-///  - **Exercises = `workout.items.count`.** Counts `WorkoutItem` rows
+///  - **Exercises = `workout.items.count`, minus items recorded as skipped
+///    (P3).** A skipped item (status `.skipped`, written at Finish for an
+///    exercise with no logged set) is part of the record but wasn't performed.
+///    Items without a status (every legacy item) count as before. Counts `WorkoutItem` rows
 ///    *structurally*, not unique exercises: a workout that logged the same
 ///    exercise in two items reports two. A `WorkoutItem` whose `exercise`
 ///    reference is **nil** (deleted / unlinked) still counts — the item is a
@@ -52,12 +55,14 @@ struct WorkoutSummary: Equatable {
         Self.workoutScanCountForTesting += 1
         #endif
         var sets = 0
+        var exercises = 0
         for item in workout.items {
+            if item.status != .skipped { exercises += 1 }
             sets += item.setLogs.reduce(0) { count, log in
                 count + (log.kind == .warmup ? 0 : 1)
             }
         }
-        self.init(exerciseCount: workout.items.count, setCount: sets)
+        self.init(exerciseCount: exercises, setCount: sets)
     }
 
     /// Subtitle shown under the workout date / routine label.

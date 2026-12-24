@@ -1,6 +1,6 @@
 # Log — Active Workout and History Editing Roadmap
 
-**Status:** P0 and P0.1 merged into `main` (merge `57e171f`), P1 merged (merge `c14d786`), 2026-12-24; P2 and P2.1 merged (merge `68a3cb0`), 2026-12-24. P3 not started (branch `feature/p3-history-snapshots`).  
+**Status:** P0 and P0.1 merged into `main` (merge `57e171f`), P1 merged (merge `c14d786`), 2026-12-24; P2 and P2.1 merged (merge `68a3cb0`), 2026-12-24. P3 implemented and verified on branch `feature/p3-history-snapshots` (not merged).  
 **Last consolidated:** 2026-12-24  
 **Source:** User-approved product decisions and Claude's read-only architecture audit.  
 **Purpose:** Durable source of truth for implementation, independent of chat context.
@@ -100,7 +100,7 @@ Checklist values indicate completion only when implementation and appropriate ve
 - [x] **P0 — History refresh & deletion safety:** Probe in-place edit refresh; implement simplest reliable invalidation; replace silent deletion saves with safe atomic error-handled path. No schema changes. Verify forced save failures, fresh-context rollback, and affected derived views.
 - [x] **P1 — Additive schema & compatibility:** Optional session layout / item order / item status / set sequence fields with legacy fallbacks; test old data and migration against disposable copy of backup, never real store.
 - [x] **P2 — Full session plan persistence:** Full payload in session JSON (backward-compatible) survives cold resume; reconcile quick editor and complete plan.
-- [ ] **P3 — Finish → History correctness:** Write final session prescription, group order, set sequence and exercise completion state; create zero-set skipped/untouched items at Finish; handle every finish path, and preserve legacy analytics/prefill semantics.
+- [x] **P3 — Finish → History correctness:** Write final session prescription, group order, set sequence and exercise completion state; create zero-set skipped/untouched items at Finish; handle every finish path, and preserve legacy analytics/prefill semantics.
 
 ### Milestone 2 — Active Workout flexibility
 
@@ -160,7 +160,7 @@ Checklist values indicate completion only when implementation and appropriate ve
 | P0.1 | Done, merged | `2e949a3`, merged in `57e171f` | 2026-12-24: `EndActiveSessionTests` 5 (new), `HistoryPersistenceTests` 10, `HistoryRefreshProbeTests` 3, `WorkoutLifecycleServiceTests` 17, `SessionNotesCommitTests` 10: all pass. Simulator UI checks passed (see notes). Debug and Release Simulator builds succeed. | See P0.1 notes below |
 | P1 | Done, merged | `e34cce4` (+ report `3efc717`), merged in `c14d786` | 2026-12-24: `HistorySchemaCompatibilityTests` 10 (new) pass in Debug; with the Swift optimizer (`-O`, whole module) `HistorySchemaCompatibilityTests`, `WorkoutItemGroupingTests`, `WorkoutResumeServiceTests`, `WorkoutSummaryTests` and the rehearsal: 55 pass. Migration rehearsal on disposable copies of backup `LogContainer_2026_12_24_1009`: identical before/after. Debug and Release Simulator builds succeed. | See P1 notes below |
 | P2 | Merged | P2 `0a6a775`, P2.1 `958f725`; merge `68a3cb0` (pushed) | 2026-12-24: `SessionPrescriptionTests` 15 (new) plus 15 related classes (switch, resume, session plan, alternatives, routine update, lifecycle): 412 tests pass in Debug. With `-O` (whole module): 114 tests pass. Debug and Release Simulator builds succeed. Simulator start/resume check passed (see notes). P2.1: `SessionPrescriptionTests` 23 (8 new); 18 classes, 489 tests pass in Debug; 80 tests pass with `-O`; Debug and Release builds succeed. | See P2 and P2.1 notes below |
-| P3 | Not started | — | — | |
+| P3 | Done (unmerged) | `feature/p3-history-snapshots`, P3 commit | 2026-12-24: `WorkoutFinalizerTests` 14 (new) plus 34 related classes (lifecycle, History, summary, grouping, analytics, prefill, CSV, switch, resume, session plans, localization): 782 tests pass in Debug. With `-O` (whole module), 10 classes: 138 pass. Debug and Release Simulator builds succeed. | See P3 notes below |
 | P4 | Not started | — | — | |
 | P5 | Not started | — | — | |
 | P6 | Not started | — | — | |
@@ -272,6 +272,49 @@ Checklist values indicate completion only when implementation and appropriate ve
   - Finish with unsaved plans, including failures at both saves and the conservative state.
 - **Not verified visually:** the banner and the alert. A save failure can't be forced in the running app without a test seam in the UI. Strings have Korean translations.
 - **Remaining:** `RoutineEditor.endActiveSessionIfAny` finishes a workout outside the Active Workout screen with its own save (unchanged, P3). Persistence is still not retried automatically on a timer, by design.
+
+### P3 notes (2026-12-24)
+
+- **Confirmed gaps:**
+  - an item's snapshot was written once, when the item was created (first logged set or switch), from the plan's base, so History ignored later quick edits;
+  - exercises with no logged set had no item and were missing from History;
+  - `sessionOrder`, `statusRaw` and `sequence` were never written;
+  - the Routine Editor finish wrote none of it.
+- **Implementation:** `WorkoutFinalizer` (`Log/Services/WorkoutFinalizer.swift`) mutates only; `WorkoutLifecycleService.finish(…, finalize:)` runs it inside its `atomically` block before `completedAt` and the AppState clear. It loads the workout's cascade first (rollback safety) and refreshes items, sets, snapshots and exercises after a failure. A failed Finish therefore leaves no item, status, order, sequence or snapshot change behind, and a retry recomputes everything.
+- **Final prescription:** `SessionPrescription.effective` (frozen P2 base + quick edits through `SlotPlanBundle.overlaying`) restored into the slot (`finalPlanExercise`) and written by the existing `WorkoutItemSnapshotWriter.populate`: snapshot (sets, reps, rest, RIR/RPE, effort mode and progression, custom targets, tempo, duration, distance, cardio segments), warm-ups, techniques and slot note. Equipment and setup still come from the exercise (switched exercise resolved live, as before). The earlier snapshot is deleted, not orphaned. `populate` now writes nil for empty warm-up/technique lists (new items start nil, so creation is unchanged). A slot without a prescription gets one only if the session gave it prescription values. The routine is never written.
+- **Every exercise:** each plan slot gets an item: the existing one (matched by `routineSlotID`), else a new one for the slot's current exercise (none if that exercise no longer exists). Items no slot claims are kept after the plan's, in their previous History order.
+- **Status (`WorkoutFinalizer.status`):** no logged set of any kind → `skipped`; distinct working sets (`indexInExercise >= 0`, no `subIndex`) ≥ prescribed working sets (`SessionPlanResolver.effectiveSetCount`, the same count as the "Logged x/y" header) → `completed`; otherwise `partial`. Warm-ups (negative index) and drop-set sub-rows never count toward it; other techniques don't create rows.
+- **Order:** `sessionOrder` = position in the final plan order (blocks, then exercises in a block), so `groupItemsBySourceBlock` keeps supersets together and in authoring order. Every item of a finished workout gets one.
+- **Set sequence:** every set gets `sequence` 0…n−1 by `timestamp`. Ties go by the exercise's final position, then warm-ups before working sets, then set and drop number. Timestamps and values are never written.
+- **Finish paths audited:**
+  - Active Workout Finish: finalizes from its in-memory plan and session plans (after the P2.1 retry).
+  - Routine Editor → Start New (`endActiveSession`): finalizes from `activeGuard.activePlan` when present, else the cold-resume rebuild, with P2 bases restored, and from `activeGuard.unsavedSessionPlans` (new; mirrored by the Active Workout screen while a persist is failing, cleared on success, Exit Anyway and `endSession`), else the stored session plans. So it no longer bypasses P2.1: unsaved plans aren't silently replaced by older stored ones. Still starts nothing unless the save succeeded.
+  - No other path sets `completedAt`. Save & Exit and Discard don't finish. `RootTabView.checkForActiveSession` and the `BootstrapRoot` reset only clear a stale pointer. CSV import and the Debug UI-test fixtures create records, they don't finish sessions.
+- **Readers:**
+  - `WorkoutSummary.exerciseCount` excludes `skipped` items; legacy items (nil status) count as before, a legacy empty item included.
+  - History shows "Skipped" (en/ko) for a skipped item instead of "No sets logged".
+  - The progress chart's earliest date ignores skipped items.
+  - Unaffected because they read sets: analytics, chart points, PRs, prefill (skips workouts without working sets for the exercise), CSV export.
+- **Tests (new `WorkoutFinalizerTests`, 14):**
+  - full prescription with warm-ups, techniques, progression and custom targets;
+  - a routine edited mid-workout neither leaks into History nor is changed by Finish;
+  - cardio segments, distance and duration with no set logged;
+  - substitution;
+  - skipped exercises in place;
+  - partial / completed status vs warm-ups and drop sets, and the status rule itself;
+  - set sequence with ties;
+  - Routine Editor end, cold and with unsaved plans plus the live plan;
+  - failed Finish and failed Routine Editor end write nothing, and a retry succeeds;
+  - legacy workouts untouched and presented as before;
+  - summary counts.
+- **Risks / follow-ups:**
+  - **History UI:** the "Skipped" label wasn't checked on screen (no Simulator UI run).
+  - **Partial status:** History doesn't show partial status yet (optional per §4 Deferred).
+  - **Re-logging:** a set's timestamp is updated when it is re-logged, so the sequence reflects the latest logging, not the first.
+  - **Deleted exercise:** an exercise deleted mid-workout that was never logged gets no item (nothing to attach it to).
+  - **Edit Plan open:** a Routine Editor finish while the Active Workout screen still has an open, unsaved Edit Plan sheet isn't reachable in the current navigation: the screen must be left first, and Save & Exit commits or blocks.
+  - **P5:** must keep `sessionOrder` complete when reordering, and P7 owns the unfinished-exercise confirmation.
+  - **Device:** device-level verification awaits an approved install.
 
 ## 8. Agent handoff rules
 

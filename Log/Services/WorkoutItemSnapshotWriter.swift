@@ -54,17 +54,14 @@ enum WorkoutItemSnapshotWriter {
         }
         // Persist warmup steps so they survive a cold restart when the routine
         // may be unavailable (fallback resume path via planFromWorkoutItems).
-        if !planEx.warmupStepsSnapshot.isEmpty {
-            item.warmupStepsSnapshotData = try? JSONEncoder().encode(
-                planEx.warmupStepsSnapshot
-            )
-        }
+        // P3: an empty list writes nil rather than leaving an earlier value,
+        // because Finish rewrites an existing item with the final plan. A new
+        // item starts nil, so creation is unaffected.
+        item.warmupStepsSnapshotData = planEx.warmupStepsSnapshot.isEmpty
+            ? nil : try? JSONEncoder().encode(planEx.warmupStepsSnapshot)
         // Persist technique plans for the same cold-restart reason.
-        if !planEx.techniquePlansSnapshot.isEmpty {
-            item.techniquePlansSnapshotData = try? JSONEncoder().encode(
-                planEx.techniquePlansSnapshot
-            )
-        }
+        item.techniquePlansSnapshotData = planEx.techniquePlansSnapshot.isEmpty
+            ? nil : try? JSONEncoder().encode(planEx.techniquePlansSnapshot)
         // Phase 6.C1 — copy source-block snapshot for future History
         // superset grouping. Nil values (e.g. swap-target PlanExercise
         // built without block context in some edge case) propagate

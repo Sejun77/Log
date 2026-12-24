@@ -231,7 +231,8 @@ struct HistoryView: View {
     private func earliestWorkoutDate(for exerciseID: UUID) -> Date? {
         workouts
             .filter { w in
-                w.items.contains { $0.exercise?.id == exerciseID }
+                // P3: a skipped exercise wasn't performed that day.
+                w.items.contains { $0.exercise?.id == exerciseID && $0.status != .skipped }
             }
             .map(\.date)
             .min()
@@ -1021,7 +1022,10 @@ struct WorkoutDetailView: View {
         // row under one item belongs to the same exercise.
         let itemIsCardio = HistorySetRowLabel.isCardio(item)
         if logs.isEmpty {
-            Text("No sets logged")
+            // P3: an exercise the session never logged is recorded at Finish
+            // as skipped, in its final position. A legacy empty item has no
+            // status and reads as before.
+            (item.status == .skipped ? Text("Skipped") : Text("No sets logged"))
                 .font(.dsBodySecondary)
                 .foregroundStyle(.secondary)
         } else {

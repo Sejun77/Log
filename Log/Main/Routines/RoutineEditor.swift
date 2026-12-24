@@ -539,8 +539,12 @@ struct RoutineEditor: View {
     private func endActiveSessionIfAny() -> Bool {
         let ended: WorkoutLifecycleService.EndedSession
         do {
+            // P3: History is written from the live plan and any session
+            // plans the Active Workout screen couldn't store (P2.1).
             ended = try WorkoutLifecycleService.endActiveSession(
-                workoutID: activeGuard.activeWorkoutID, in: ctx)
+                workoutID: activeGuard.activeWorkoutID, in: ctx,
+                livePlan: activeGuard.activePlan,
+                unsavedSessionPlans: activeGuard.unsavedSessionPlans)
         } catch {
             print("[RoutineEditor] ending the active workout failed:", error)
             AppHaptics.play(.actionRejected)

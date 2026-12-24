@@ -28,6 +28,13 @@ final class ActiveWorkoutGuard: ObservableObject {
     @Published var activePlan: WorkoutPlan?
     @Published var activeWorkoutID: UUID?
 
+    /// P2.1/P3 — the active screen's session plans while they could not be
+    /// stored (nil once a persist succeeds). In memory only. Lets a Finish
+    /// away from the Active Workout screen (Routine Editor → Start New) record
+    /// the plan the user last saw instead of the older stored one. Not
+    /// published: nothing renders it.
+    var unsavedSessionPlans: [UUID: SessionPlan]?
+
     // 🔵 Global session timer (in-memory only)
     @Published var sessionStart: Date?
 
@@ -124,6 +131,7 @@ final class ActiveWorkoutGuard: ObservableObject {
 
         activePlan = nil
         activeWorkoutID = nil
+        unsavedSessionPlans = nil
         sessionStart = nil  // 🔵 reset global timer
         inputsCache.removeAll()
         loggedCache.removeAll()
