@@ -1,6 +1,6 @@
 # Log — Active Workout and History Editing Roadmap
 
-**Status:** P0 and P0.1 merged into `main` (merge `57e171f`), P1 merged (merge `c14d786`), 2026-12-24; P2 and P2.1 merged (merge `68a3cb0`), 2026-12-24. P3 merged (merge `57124e9`), 2026-12-24. **Milestone 1 complete.** P4 merged (merge `e442c36`), 2026-12-25. Milestone 2 in progress. P5 on `feature/p5-session-navigation-layout`: slices 1 (layout and navigation foundation) and 2 (controls) done, not merged.  
+**Status:** P0 and P0.1 merged into `main` (merge `57e171f`), P1 merged (merge `c14d786`), 2026-12-24; P2 and P2.1 merged (merge `68a3cb0`), 2026-12-24. P3 merged (merge `57124e9`), 2026-12-24. **Milestone 1 complete.** P4 merged (merge `e442c36`), 2026-12-25. P5 merged (merge `bafe468`), 2026-12-25. Milestone 2 in progress; P6 not started.  
 **Last consolidated:** 2026-12-24  
 **Source:** User-approved product decisions and Claude's read-only architecture audit.  
 **Purpose:** Durable source of truth for implementation, independent of chat context.
@@ -105,7 +105,7 @@ Checklist values indicate completion only when implementation and appropriate ve
 ### Milestone 2 — Active Workout flexibility
 
 - [x] **P4 — Full in-session prescription editor:** Reuse complete scratch editor; Keep/Reset behavior; set count validation; routine remains unchanged.
-- [ ] **P5 — Session jump/reorder/skip:** Supersets indivisible; identity-based selection; rest timer unaffected by navigation; cold resume preserves layout; Finish accessible from any position.
+- [x] **P5 — Session jump/reorder/skip:** Supersets indivisible; identity-based selection; rest timer unaffected by navigation; cold resume preserves layout; Finish accessible from any position.
 - [ ] **P6 — Add exercise:** Chosen insertion point, full plan and cold resume, optional routine source ID, session-only until explicit routine writeback.
 - [ ] **P7 — Finish confirmation:** Return to Workout / Finish Anyway for unfinished sets/exercises; correct History statuses.
 - [ ] **P8 — Save Routine Changes:** Selective plan sections, exercise order and added exercises, default-off controls, existing substitution integration, atomic writeback.
@@ -162,7 +162,7 @@ Checklist values indicate completion only when implementation and appropriate ve
 | P2 | Merged | P2 `0a6a775`, P2.1 `958f725`; merge `68a3cb0` (pushed) | 2026-12-24: `SessionPrescriptionTests` 15 (new) plus 15 related classes (switch, resume, session plan, alternatives, routine update, lifecycle): 412 tests pass in Debug. With `-O` (whole module): 114 tests pass. Debug and Release Simulator builds succeed. Simulator start/resume check passed (see notes). P2.1: `SessionPrescriptionTests` 23 (8 new); 18 classes, 489 tests pass in Debug; 80 tests pass with `-O`; Debug and Release builds succeed. | See P2 and P2.1 notes below |
 | P3 | Merged | `70207cd`, presentation fix `c93f5e7`; merge `57124e9` (pushed) | 2026-12-24: `WorkoutFinalizerTests` 14 (new) plus 34 related classes (lifecycle, History, summary, grouping, analytics, prefill, CSV, switch, resume, session plans, localization): 782 tests pass in Debug. With `-O` (whole module), 10 classes: 138 pass. Debug and Release Simulator builds succeed. Presentation fix: `HistoryItemStatusLabelTests` 6 (new) with 6 related classes, 183 pass in Debug; 20 pass with `-O`; both builds succeed. | See P3 notes below |
 | P4 | Merged | slice 1 `b85ed4a`, slice 2 `47aae03`; merge `e442c36` (pushed) | 2026-12-25: `SessionPlanEditingTests` 23 (new). Full `LogTests` (2,942 tests, 1 opt-in skip): 0 failures in Debug and with `-O`, run one after the other; `MainThreadStallMonitorTests.test_recordsALongPass`, which failed under parallel load in slice 1, passes in both. `PlanEditorTests` (5 UI tests) pass on disposable Simulators. Debug and Release Simulator builds succeed. | See P4 slice 1 and slice 2 notes below |
-| P5 | Slices 1 and 2 done, not merged | `feature/p5-session-navigation-layout`; slice 1 `a3a5c3d` | 2026-12-25: `SessionLayoutTests` 31 (new). Full `LogTests` (2,974 tests, 1 opt-in skip): 0 failures in Debug and with `-O`, run one after the other. UI tests on disposable Simulators: `SessionLayoutUITests` 4 (new) and `PlanEditorTests` 5 pass. Debug and Release Simulator builds succeed. | See P5 slice 1 and slice 2 notes below |
+| P5 | Merged | slice 1 `a3a5c3d`, slice 2 `19dff5d`; merge `bafe468` (pushed) | 2026-12-25: `SessionLayoutTests` 31 (new). Full `LogTests` (2,974 tests, 1 opt-in skip): 0 failures in Debug and with `-O`, run one after the other. UI tests on disposable Simulators: `SessionLayoutUITests` 4 (new) and `PlanEditorTests` 5 pass. Debug and Release Simulator builds succeed. | See P5 slice 1 and slice 2 notes below |
 | P6 | Not started | — | — | |
 | P7 | Not started | — | — | |
 | P8 | Not started | — | — | |
@@ -401,6 +401,7 @@ Checklist values indicate completion only when implementation and appropriate ve
 
 ### P5 slice 2 notes: controls, save feedback, removed exercises (2026-12-25)
 
+- **Merge:** both slices merged into `main` with `--no-ff` as `bafe468` (base `d3d8107`) and pushed 2026-12-25. The merged tree is identical to the tested `19dff5d`, so tests were not re-run.
 - **Controls** (`SessionExerciseSheets.swift`): one menu beside the exercise title, on every exercise: Jump to Exercise, Reorder Exercises, Skip / Unskip Exercise, Finish Workout. Nothing adds or removes exercises.
   - **Jump** lists the session in order with logged counts and "Skipped". Tapping goes there; swiping skips or unskips without going there. A superset also has Go to Current Round.
   - **Reorder** is its own drag-and-drop sheet with Cancel and Save, working on a copy. A superset is one row.
