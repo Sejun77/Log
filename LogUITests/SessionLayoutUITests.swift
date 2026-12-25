@@ -1,7 +1,7 @@
 import XCTest
 
-/// Jump, reorder, skip and finish inside an active workout (P5), as seen on
-/// screen.
+/// Jump, reorder, skip and finish (P5), add and remove (P6) inside an active
+/// workout, as seen on screen.
 ///
 /// Launches with `--ui-testing`, which WIPES THE STORE, so every test skips
 /// itself anywhere but a Simulator. The routine comes from `UITestFixtures`:
@@ -131,7 +131,141 @@ final class SessionLayoutUITests: ActiveWorkoutUITestCase {
         XCTAssertLessThan(text("Fixture Squat").frame.minY, text("Fixture Bench").frame.minY)
     }
 
+    /// Added from inside a superset: offered after it, opened in the full
+    /// editor, shown next, with the rest still running; a relaunch keeps it.
+    func test_addingAnExerciseAndEditingItsPlan() {
+        logSet()
+        XCTAssertTrue(closeRest(within: 5))
+        let before = restSeconds()
+        app.buttons["Next"].firstMatch.tap()
+        assertOn("Superset 2 of 3")
+
+        pickToAdd("Fixture Squat")
+        let suggested = positionRow("After Fixture Row + Fixture Curl")
+        XCTAssertTrue(suggested.isSelected, "Not offered after the superset.")
+        XCTAssertTrue(suggested.label.contains("Current exercise"), suggested.label)
+        XCTAssertFalse(app.buttons["After Fixture Row"].exists)
+        shot("position")
+        app.switches["Edit Plan After Adding"].firstMatch.switches.firstMatch.tap()
+        app.navigationBars.buttons["Add"].tap()
+
+        let sets = app.steppers["Sets: 3"].firstMatch
+        XCTAssertTrue(sets.waitForExistence(timeout: 10), "The plan editor didn't open.")
+        sets.buttons.element(boundBy: 1).tap()
+        shot("editing the added plan")
+        app.navigationBars.buttons["Save"].firstMatch.tap()
+        assertOn("Exercise 3 of 4")
+        XCTAssertTrue(text("Fixture Squat").exists)
+        XCTAssertTrue(text("Logged 0/4 sets").waitForExistence(timeout: 5))
+        XCTAssertLessThan(restSeconds(), before)
+        shot("added")
+
+        relaunch()
+        assertOn("Exercise 3 of 4")
+        XCTAssertTrue(text("Logged 0/4 sets").waitForExistence(timeout: 5))
+        choose("Jump to Exercise")
+        XCTAssertEqual(
+            rowOrder(),
+            ["Fixture Bench", "Fixture Row", "Fixture Curl", "Fixture Squat", "Fixture Squat"])
+    }
+
+    /// Cancel adds nothing. Only an added exercise without logged sets can be
+    /// removed, and a removed one isn't in History.
+    func test_removingAnAddedExercise() {
+        pickToAdd("Fixture Row")
+        app.navigationBars.buttons.element(boundBy: 0).tap()  // back to the list
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        // Close the search, which hides Cancel: the button right of the field.
+        search.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+            .withOffset(CGVector(dx: 30, dy: 0)).tap()
+        app.navigationBars.buttons["Cancel"].firstMatch.tap()
+        assertOn("Exercise 1 of 3")
+        app.buttons["sessionExerciseMenu"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Skip Exercise"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Remove Exercise"].exists, "Offered for the routine's exercise.")
+        shot("menu, routine exercise")
+        app.buttons["Skip Exercise"].firstMatch.tap()
+
+        pickToAdd("Fixture Row")
+        app.navigationBars.buttons["Add"].tap()
+        assertOn("Exercise 2 of 4")
+        choose("Remove Exercise")
+        shot("remove confirmation")
+        app.buttons["Remove"].firstMatch.tap()
+        assertOn("Superset 2 of 3")
+
+        pickToAdd("Fixture Curl")
+        positionRow("At the Beginning").tap()
+        app.navigationBars.buttons["Add"].tap()
+        assertOn("Exercise 1 of 4")
+        logSet()
+        closeRest(within: 5)
+        for _ in 0..<3 { app.swipeDown() }
+        app.buttons["sessionExerciseMenu"].firstMatch.tap()
+        let remove = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Remove Exercise'")).firstMatch
+        XCTAssertTrue(remove.waitForExistence(timeout: 5))
+        XCTAssertFalse(remove.isEnabled, "A logged exercise could be removed.")
+        shot("menu, logged exercise")
+        app.buttons["Jump to Exercise"].firstMatch.tap()
+        app.navigationBars.buttons["Close"].firstMatch.tap()
+
+        pickToAdd("Fixture Bench")
+        app.navigationBars.buttons["Add"].tap()
+        assertOn("Exercise 2 of 5")
+        app.buttons["Back"].firstMatch.tap()
+        choose("Jump to Exercise")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Fixture Bench, Logged'")).firstMatch.swipeLeft()
+        shot("swipe to remove")
+        app.buttons["Remove"].firstMatch.tap()
+        XCTAssertTrue(waitForRows(5))
+        app.navigationBars.buttons["Close"].tap()
+        assertOn("Exercise 1 of 4")
+
+        relaunch()
+        assertOn("Exercise 1 of 4")
+        choose("Finish Workout")
+        app.buttons["Finish"].firstMatch.tap()
+        let history = app.tabBars.buttons["History"]
+        XCTAssertTrue(history.waitForExistence(timeout: 30))
+        history.tap()
+        let workout = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Layout Fixture'")).firstMatch
+        XCTAssertTrue(workout.waitForExistence(timeout: 20))
+        tapVisible(workout)
+        XCTAssertTrue(text("Fixture Curl").waitForExistence(timeout: 20))
+        shot("history top")
+        XCTAssertLessThan(text("Fixture Curl").frame.minY, text("Fixture Bench").frame.minY)
+        app.swipeUp()
+        shot("history lower")
+    }
+
     // MARK: - Helpers
+
+    private func pickToAdd(_ name: String) {
+        choose("Add Exercise")
+        let exercise = app.buttons[name].firstMatch
+        XCTAssertTrue(app.navigationBars["Add Exercise"].waitForExistence(timeout: 5))
+        let search = app.searchFields.firstMatch
+        search.tap()
+        search.typeText(name)
+        XCTAssertTrue(exercise.waitForExistence(timeout: 5), name)
+        exercise.tap()
+        XCTAssertTrue(app.navigationBars[name].waitForExistence(timeout: 5))
+    }
+
+    private func positionRow(_ label: String) -> XCUIElement {
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5), label)
+        return row
+    }
+
+    private func waitForRows(_ count: Int) -> Bool {
+        for _ in 0..<10 {
+            if rowOrder().count == count { return true }
+            usleep(300_000)
+        }
+        return false
+    }
 
     private var skippedLabel: XCUIElement { app.staticTexts["currentExerciseSkipped"].firstMatch }
 

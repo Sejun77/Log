@@ -421,6 +421,126 @@ final class SessionAddedExerciseTests: ActiveSessionTestCase {
         XCTAssertNil(s.appState.sessionPlansJSON)
     }
 
+    // MARK: - Removing
+
+    /// The view's `removeExercise`.
+    private func remove(
+        _ slotID: UUID, from s: inout Session,
+        save: ModelContextSave.Save = ModelContextSave.live
+    ) throws {
+        let rest = try SessionAddedExercise.remove(
+            slotID: slotID,
+            from: .init(
+                plan: s.plan, sessionPlans: s.sessions, currentSlotID: s.current,
+                skippedSlotIDs: s.skipped),
+            workout: s.workout, in: context, save: save)
+        s.plan = rest.plan
+        s.sessions = rest.sessionPlans
+        s.current = rest.currentSlotID
+        s.skipped = rest.skippedSlotIDs
+    }
+
+    func testThePositionOfferedFirstIsAfterTheCurrentExerciseOrItsSuperset() throws {
+        let s = try start()
+        for (name, position) in [("Bench", 1), ("Row", 2), ("Curl", 2), ("Squat", 3), ("Plank", 4)] {
+            XCTAssertEqual(s.plan.defaultInsertion(after: s.id(name)), position, name)
+        }
+        XCTAssertEqual(s.plan.defaultInsertion(after: nil), 4)
+    }
+
+    func testRemovingAnEmptyAddedExerciseLeavesNoTrace() throws {
+        var s = try start()
+        let before = try routineState()
+        let e = try library("Fly")
+        let keep = add(e, to: &s), gone = add(e, to: &s, prescription: richPlan)
+        s.skipped = [gone]
+        s.current = s.id("Curl")
+        try s.layout.persist(in: context)
+        let exercises = try persisted(Exercise.self).count
+
+        try remove(gone, from: &s)
+
+        XCTAssertFalse(s.plan.slotIDs.contains(gone))
+        XCTAssertTrue(s.plan.slotIDs.contains(keep), "the other copy stays")
+        XCTAssertEqual(s.current, s.id("Curl"), "the exercise on screen stays")
+        XCTAssertNil(s.sessions[gone])
+        XCTAssertEqual(try storedLayout(s), s.layout)
+        XCTAssertEqual(try storedLayout(s)?.skippedSlotIDs, [])
+        XCTAssertEqual(s.appState.sessionPlansJSON?.contains(gone.uuidString), false)
+        XCTAssertEqual(try resumed(s).plan.slotIDs, s.plan.slotIDs)
+        XCTAssertEqual(try persisted(Exercise.self).count, exercises)
+        XCTAssertEqual(try routineState(), before)
+
+        try finish(s)
+        XCTAssertEqual(try recorded(s).flatMap(\.items).map(\.routineSlotID), s.plan.slotIDs)
+    }
+
+    func testRemovingTheCurrentExerciseMovesToItsNeighbor() throws {
+        var s = try start()
+        let e = try library("Fly")
+        s.current = add(e, to: &s)  // after Bench
+        try remove(try XCTUnwrap(s.current), from: &s)
+        XCTAssertEqual(s.current, s.id("Row"), "the next one")
+        s.current = add(e, to: &s, at: 99)
+        try remove(try XCTUnwrap(s.current), from: &s)
+        XCTAssertEqual(s.current, s.id("Plank"), "the previous one at the end")
+    }
+
+    /// Working, warm-up and drop sets all count; undoing them allows it again.
+    func testLoggedOrRoutineExercisesCannotBeRemoved() throws {
+        var s = try start()
+        let fly = add(try library("Fly"), to: &s)
+        for (index, kind, sub) in [(0, SetKind.working, nil), (-1, .warmup, nil), (0, .dropset, 1)] as [(Int, SetKind, Int?)] {
+            let set = try log(s, slot: fly, index: index, at: 1, reps: 8)
+            set.kindRaw = kind.rawValue
+            set.subIndex = sub
+            try context.save()
+            let before = s.plan.slotIDs
+            XCTAssertThrowsError(try remove(fly, from: &s)) {
+                XCTAssertEqual($0 as? SessionAddedExercise.RemoveError, .notRemovable)
+            }
+            XCTAssertEqual(s.plan.slotIDs, before)
+            XCTAssertEqual(try persisted(SetLog.self).count, 1)
+            s.workout.items.first?.setLogs.removeAll()
+            context.delete(set)
+            try context.save()
+        }
+        for name in ["Bench", "Row"] {
+            XCTAssertThrowsError(try remove(s.id(name), from: &s), name)
+        }
+        XCTAssertThrowsError(try remove(UUID(), from: &s))
+
+        // Undoing leaves an empty record of the slot; that goes too.
+        XCTAssertEqual(s.workout.items.count, 1)
+        try remove(fly, from: &s)
+        XCTAssertEqual(try persisted(WorkoutItem.self).count, 0)
+        XCTAssertEqual(try persisted(PlannedPrescriptionSnapshot.self).count, 0)
+        XCTAssertFalse(try resumed(s).plan.slotIDs.contains(fly))
+    }
+
+    func testAFailedRemovalChangesNothingAndCanBeRetried() throws {
+        var s = try start()
+        let fly = add(try library("Fly"), to: &s, prescription: richPlan)
+        let set = try log(s, slot: fly, index: 0, at: 1, reps: 8)
+        s.workout.items.first?.setLogs.removeAll()
+        context.delete(set)
+        try s.layout.persist(in: context)
+        let layout = s.layout, plans = s.sessions
+
+        XCTAssertThrowsError(try remove(fly, from: &s, save: failingSave))
+
+        XCTAssertTrue(s.plan.slotIDs.contains(fly))
+        XCTAssertEqual(s.sessions, plans)
+        XCTAssertEqual(try storedLayout(s), layout)
+        XCTAssertEqual(s.appState.sessionPlansJSON?.contains(fly.uuidString), true)
+        XCTAssertEqual(s.workout.items.count, 1)
+        XCTAssertFalse(context.hasChanges)
+
+        try remove(fly, from: &s)
+        XCTAssertEqual(try resumed(s).plan.slotIDs, s.plan.slotIDs)
+        XCTAssertEqual(s.workout.items.count, 0)
+    }
+
     // MARK: - Failure and damage
 
     func testAFailedSaveKeepsTheExerciseForTheRetry() throws {

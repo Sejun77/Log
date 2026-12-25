@@ -92,6 +92,12 @@ struct ActiveWorkoutView: View {
     @State private var skippedSlotIDs: Set<UUID> = []
     @State private var showJumpSheet = false
     @State private var showReorderSheet = false
+    @State private var showAddSheet = false
+    @State private var editsPlanAfterAdding = false
+    /// The full editor, opened right after adding (P6).
+    @State private var addedPlanDraft: SessionPlanDraft?
+    @State private var showRemoveConfirm = false
+    @State private var showRemoveFailed = false
     @State private var showEndConfirm = false
     @State private var showFinishConfirm = false
     /// The finish request chosen in the finish confirmation or the Save
@@ -1994,6 +2000,37 @@ struct ActiveWorkoutView: View {
             saveFullDraft: { try saveFullPlanDraft($0, slotID: exercise.routineSlotID) })
     }
 
+    /// The steps that carry a finished plan edit to the rows and the store.
+    private func planEditorDismissed() {
+        // Before `persistSessionPlans()` below: a swipe-down dismissal never
+        // fires the sheet's Close action, so this is the only commit point that
+        // covers it. No-ops when Close (or focus loss inside the sheet)
+        // already committed.
+        commitEditPlanNotes(slotID: currentExercise?.routineSlotID)
+        applySessionPlanToInputs()
+        // The cardio counterpart of `applySessionPlanToInputs`: reps and
+        // duration already refreshed here from the edited plan, and the target
+        // distance now does too. Without it the row kept showing the distance
+        // it was seeded with at session start until a resume happened to
+        // re-seed it.
+        if let slotID = currentExercise?.routineSlotID {
+            resyncCardioDraftsToTarget(slotID: slotID)
+            // Ticks for segments the full editor removed.
+            reconcileCardioSegmentChecks(slotID: slotID)
+        }
+        persistSessionPlans()
+    }
+
+    /// Opens the full editor on the exercise just added, without the quick
+    /// Edit Plan sheet in between.
+    private func editPlanOfAddedExercise() {
+        guard editsPlanAfterAdding, let exercise = currentExercise else { return }
+        editsPlanAfterAdding = false
+        capturePreEditTargets()
+        editPlanNotes.reset(to: sessionPlans[exercise.routineSlotID]?.slotNotes ?? "")
+        addedPlanDraft = makeFullPlanDraft(for: exercise)
+    }
+
     private func makeFullPlanDraft(for exercise: PlanExercise) -> SessionPlanDraft? {
         do {
             let draft = try SessionPlanDraft(
@@ -2018,6 +2055,9 @@ struct ActiveWorkoutView: View {
         sessionPlans[slotID] = session
         // Re-anchored, so that dismissal can't write an older note over it.
         editPlanNotes.reset(to: session.slotNotes ?? "")
+        // Stored now, not when the sheet has finished closing: Save means saved,
+        // even if the app is killed a moment later.
+        persistSessionPlans()
     }
 
     private func sessionPlanBinding(for slotID: UUID)
@@ -3174,25 +3214,7 @@ struct ActiveWorkoutView: View {
             }
             .sheet(
                 isPresented: $showEditPlanSheet,
-                onDismiss: {
-                    // Before `persistSessionPlans()` below: a swipe-down
-                    // dismissal never fires the sheet's Close action, so this is
-                    // the only commit point that covers it. No-ops when Close
-                    // (or focus loss inside the sheet) already committed.
-                    commitEditPlanNotes(slotID: currentExercise?.routineSlotID)
-                    applySessionPlanToInputs()
-                    // The cardio counterpart of `applySessionPlanToInputs`:
-                    // reps and duration already refreshed here from the edited
-                    // plan, and the target distance now does too. Without it
-                    // the row kept showing the distance it was seeded with at
-                    // session start until a resume happened to re-seed it.
-                    if let slotID = currentExercise?.routineSlotID {
-                        resyncCardioDraftsToTarget(slotID: slotID)
-                        // Ticks for segments the full editor removed.
-                        reconcileCardioSegmentChecks(slotID: slotID)
-                    }
-                    persistSessionPlans()
-                }
+                onDismiss: planEditorDismissed
             ) {
                 if let exercise = currentExercise {
                     editPlanSheet(for: exercise)
@@ -3351,7 +3373,7 @@ struct ActiveWorkoutView: View {
 
     /// Adds an exercise to this session only (P6), right after the current one
     /// or its superset unless `destination` says otherwise. The exercise on
-    /// screen stays unless `goTo`. The control that calls this is slice 2.
+    /// screen stays unless `goTo`.
     ///
     /// Saved like any layout and plan change: a failure keeps the exercise in
     /// memory, shows the unsaved banner and is retried.
@@ -3376,6 +3398,68 @@ struct ActiveWorkoutView: View {
         persistSessionLayout()
         persistSessionPlans()
         if goTo { currentSlotID = slotID }
+        AppHaptics.play(.itemCreated)
+    }
+
+    /// `WorkoutItem.setLogs` is the record; the in-memory marks are checked
+    /// too, so nothing shown as logged can be removed.
+    private func canRemove(_ exercise: PlanExercise) -> Bool {
+        let slotID = exercise.routineSlotID
+        return plan.blocks.count > 1
+            && loggedByExercise[slotID, default: []].isEmpty
+            && SessionAddedExercise.canRemove(
+                exercise, logs: itemsByExerciseID[slotID]?.setLogs ?? [])
+    }
+
+    /// Takes an added exercise with nothing logged out of the workout (P6).
+    /// Returns false, with nothing changed, when it couldn't be saved.
+    private func removeExercise(slotID: UUID) -> Bool {
+        guard let workout,
+            let (b, e) = findSlotIndex(in: plan, routineSlotID: slotID),
+            canRemove(plan.blocks[b].exercises[e])
+        else { return false }
+        let exerciseID = plan.blocks[b].exercises[e].currentExerciseID
+        do {
+            let rest = try SessionAddedExercise.remove(
+                slotID: slotID,
+                from: .init(
+                    plan: plan, sessionPlans: sessionPlans,
+                    currentSlotID: currentExercise?.routineSlotID,
+                    skippedSlotIDs: skippedSlotIDs),
+                workout: workout, in: ctx)
+            // The screen moves before its exercise goes.
+            currentSlotID = rest.currentSlotID
+            plan = rest.plan
+            sessionPlans = rest.sessionPlans
+            skippedSlotIDs = rest.skippedSlotIDs
+        } catch {
+            print("[ActiveWorkout] removing an added exercise failed: \(error)")
+            AppHaptics.play(.actionRejected)
+            return false
+        }
+        activeGuard.activePlan = plan
+        activeGuard.sessionLayout = sessionLayout()
+        unlockExerciseIfUnused(exerciseID)
+        itemsByExerciseID[slotID] = nil
+        inputsByExerciseID[slotID] = nil
+        loggedByExercise[slotID] = nil
+        cardioDraftsBySlotID[slotID] = nil
+        cardioSegmentChecksBySlotID[slotID] = nil
+        cardioSegmentCheckStore?.clear(slotID: slotID)
+        refreshCardioSlots()
+        syncToGuardCaches()
+        // The save above also stored whatever an earlier one couldn't.
+        retryUnsavedChanges()
+        AppHaptics.play(.destructiveConfirmed)
+        return true
+    }
+
+    /// Lets the library edit an exercise again once no slot uses it.
+    private func unlockExerciseIfUnused(_ exerciseID: UUID) {
+        guard !plan.blocks.contains(where: { block in
+            block.exercises.contains { $0.currentExerciseID == exerciseID }
+        }) else { return }
+        activeGuard.unlockExercises([exerciseID])
     }
 
     /// The exercise menu beside the title, with its sheets.
@@ -3386,12 +3470,16 @@ struct ActiveWorkoutView: View {
             slotID: slotID,
             isSkipped: isSkipped,
             canReorder: plan.movableUnits.count > 1,
+            removal: !exercise.isAdded || plan.blocks.count < 2
+                ? .none : canRemove(exercise) ? .allowed : .hasLoggedSets,
             onJump: { showJumpSheet = true },
             onReorder: { showReorderSheet = true },
+            onAdd: { showAddSheet = true },
             onToggleSkip: {
                 AppHaptics.play(.selectionChanged)
                 setSkipped(!isSkipped, slotID: slotID)
             },
+            onRemove: { showRemoveConfirm = true },
             onFinish: requestFinish
         )
         .equatable()
@@ -3405,8 +3493,34 @@ struct ActiveWorkoutView: View {
                     return .init(logged: logged.count { $0 >= 0 && $0 < total }, total: total)
                 },
                 onSelect: jump(to:), onSelectBlock: jump(toBlock:),
-                onSetSkipped: { setSkipped($0, slotID: $1) })
+                onSetSkipped: { setSkipped($0, slotID: $1) },
+                canRemove: canRemove, onRemove: removeExercise(slotID:))
         }
+        .sheet(isPresented: $showAddSheet, onDismiss: editPlanOfAddedExercise) {
+            AddExerciseSheet(
+                plan: plan, currentSlotID: slotID, exercises: allExercises
+            ) { exercise, position, editPlan in
+                addExercise(exercise, at: position, goTo: true)
+                editsPlanAfterAdding = editPlan
+            }
+        }
+        .sheet(item: $addedPlanDraft, onDismiss: planEditorDismissed) { draft in
+            SessionPrescriptionEditor(
+                draft: draft,
+                onSave: { try saveFullPlanDraft($0, slotID: slotID) }, onSaved: {})
+        }
+        .confirmationDialog(
+            "Remove \(exercise.name)?", isPresented: $showRemoveConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("Remove", role: .destructive) {
+                showRemoveFailed = !removeExercise(slotID: slotID)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("It’s removed from this workout only.")
+        }
+        .removeExerciseFailedAlert(isPresented: $showRemoveFailed)
         .sheet(isPresented: $showReorderSheet) {
             ReorderExercisesSheet(
                 plan: plan, skippedSlotIDs: skippedSlotIDs, onSave: saveOrder)
@@ -4006,11 +4120,7 @@ struct ActiveWorkoutView: View {
 
         // 5) Update locks. The replaced exercise stays locked while another
         // slot still uses it.
-        if !plan.blocks.contains(where: { block in
-            block.exercises.contains { $0.currentExerciseID == oldExerciseID }
-        }) {
-            activeGuard.unlockExercises([oldExerciseID])
-        }
+        unlockExerciseIfUnused(oldExerciseID)
         activeGuard.lockExercises([newEx.id])
 
         // 6) Remove any existing WorkoutItem for this slot (replaced exercise)

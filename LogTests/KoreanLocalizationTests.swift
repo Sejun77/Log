@@ -1465,6 +1465,11 @@ final class KoreanLocalizationTests: XCTestCase {
             "Changes only this workout. A superset moves as one.",
             "Plan changes not saved", "Exercise list changes not saved",
             "Plan and exercise list changes not saved",
+            "Add Exercise", "Add", "Position", "At the Beginning", "After %@", "Current exercise",
+            "Edit Plan After Adding", "Adds to this workout only. Your routine isn’t changed.",
+            "Remove Exercise", "Undo its logged sets first.", "Remove %@?",
+            "It’s removed from this workout only.", "Couldn’t Remove Exercise",
+            "The change couldn’t be saved, so the exercise is still in the workout. You can try again.",
         ] {
             let value = localized(key, in: ko)
             XCTAssertFalse(value.isEmpty, key)
