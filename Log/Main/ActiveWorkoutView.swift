@@ -41,6 +41,8 @@ struct ActiveWorkoutView: View {
 
     init(plan: WorkoutPlan) {
         _plan = State(initialValue: plan)
+        _currentSlotID = State(
+            initialValue: plan.blocks.first?.exercises.first?.routineSlotID)
     }
 
     /// Identifiable presentation token for the Switch Exercise picker sheet.
@@ -82,8 +84,12 @@ struct ActiveWorkoutView: View {
     @Environment(\.returnToRoutinesRoot) private var returnToRoutinesRoot
 
     @State private var workout: Workout?
-    @State private var currentBlockIndex = 0
-    @State private var currentExerciseIndex = 0
+    /// The exercise on screen, by slot (P5), so it stays the same exercise when
+    /// the order around it changes.
+    @State private var currentSlotID: UUID?
+    /// Exercises the user explicitly skipped (P5). Reversible, and no logged
+    /// set or plan depends on it; History derives its status from the sets.
+    @State private var skippedSlotIDs: Set<UUID> = []
     @State private var showEndConfirm = false
     @State private var showFinishConfirm = false
     /// The finish request chosen in the finish confirmation or the Save
@@ -1131,9 +1137,7 @@ struct ActiveWorkoutView: View {
             exIdx = 0
         }
 
-        let setCounts = block.exercises.map {
-            effectiveSetCount(for: $0, resolvedTemplates: $0.templates)
-        }
+        let setCounts = roundSetCounts(in: block, logging: exercise)
 
         return SupersetRoundMath.isSetLoggable(
             isSuperset: block.isSuperset,
@@ -1580,6 +1584,11 @@ struct ActiveWorkoutView: View {
         appState.workoutState = .active
         appState.activeWorkoutID = workout?.id
         appState.activeWorkoutStartedAt = activeGuard.sessionStart
+        // P5: from here the session's order no longer depends on the routine's.
+        if let layout = sessionLayout() {
+            activeGuard.sessionLayout = layout
+            try? layout.write(to: appState)
+        }
         try? ctx.save()
     }
 
@@ -1610,6 +1619,10 @@ struct ActiveWorkoutView: View {
     /// succeeds. Never called from set logging.
     @discardableResult
     private func persistSessionPlans() -> Bool {
+        // P5: a failed layout save is reported and retried here too.
+        if sessionPlanSave.isUnsaved, let layout = sessionLayout() {
+            try? layout.write(to: BootstrapRoot.fetchOrCreateAppState(in: ctx))
+        }
         let stored = SessionPrescription.persist(sessionPlans, in: ctx, state: &sessionPlanSave)
         // P3: so a Finish from the Routine Editor records these, not the
         // older stored plans.
@@ -1691,26 +1704,51 @@ struct ActiveWorkoutView: View {
         }
     }
 
-    /// Restores `currentBlockIndex` and `currentExerciseIndex` from AppState,
-    /// clamping to valid bounds so out-of-range persisted values never crash.
-    private func restorePositionFromAppState() {
+    /// The session's layout as it is now, nil before the workout exists.
+    private func sessionLayout() -> SessionLayout? {
+        guard let workout else { return nil }
+        return SessionLayout(
+            workoutID: workout.id, plan: plan,
+            currentSlotID: currentExercise?.routineSlotID, skippedSlotIDs: skippedSlotIDs)
+    }
+
+    /// Restores the skipped exercises and the current one (P5). The latest
+    /// in-memory layout wins over the stored one, which a failed save may have
+    /// left behind. A session without a layout, or whose current exercise is
+    /// gone, resumes at the stored position, clamped to the plan.
+    private func restoreSessionLayout() {
+        guard let workout else { return }
         let appState = BootstrapRoot.fetchOrCreateAppState(in: ctx)
-        if let b = appState.activeBlockIndex {
-            let clampedBlock = max(0, min(b, plan.blocks.count - 1))
-            currentBlockIndex = clampedBlock
-            if let e = appState.activeExerciseIndex {
-                let exCount = plan.blocks[clampedBlock].exercises.count
-                currentExerciseIndex = max(0, min(e, exCount - 1))
-            }
+        let live = activeGuard.sessionLayout.flatMap { $0.workoutID == workout.id ? $0 : nil }
+        let layout =
+            live ?? SessionLayout.decode(appState.sessionLayoutJSON, workoutID: workout.id)
+        skippedSlotIDs = layout?.skippedSlotIDs.intersection(plan.slotIDs) ?? []
+        if let slotID = layout?.currentSlotID, plan.slotIDs.contains(slotID) {
+            currentSlotID = slotID
+        } else if let b = appState.activeBlockIndex,
+            let block = plan.blocks[safe: max(0, min(b, plan.blocks.count - 1))]
+        {
+            let e = max(0, min(appState.activeExerciseIndex ?? 0, block.exercises.count - 1))
+            currentSlotID = block.exercises[safe: e]?.routineSlotID ?? currentSlotID
         }
     }
 
-    /// Writes the current block/exercise cursor position to AppState.
-    private func persistPosition() {
-        let appState = BootstrapRoot.fetchOrCreateAppState(in: ctx)
-        appState.activeBlockIndex = currentBlockIndex
-        appState.activeExerciseIndex = currentExerciseIndex
-        try? ctx.save()
+    /// Stores the layout after a move, a skip or a change of exercise (P5).
+    /// Logging a set reaches this only when a superset moves on to its next
+    /// exercise, which always saved the position. A failure shows the unsaved
+    /// banner, and is retried with the session plans.
+    private func persistSessionLayout() {
+        guard let layout = sessionLayout() else { return }
+        activeGuard.sessionLayout = layout
+        do {
+            // On its own, so plans that can't be encoded don't hold it back.
+            try layout.persist(in: ctx)
+            retrySessionPlansIfUnsaved()
+        } catch {
+            print("[ActiveWorkout] saving the session layout failed: \(error)")
+            sessionPlanSave.failure = .save
+            activeGuard.unsavedSessionPlans = sessionPlans
+        }
     }
 
     /// Sets `rest.stableNotificationID` from persisted AppState so that
@@ -1824,6 +1862,17 @@ struct ActiveWorkoutView: View {
     private var planExerciseIDs: [UUID] {
         plan.blocks.flatMap { $0.exercises.map(\.id) }
     }
+
+    /// Where the current exercise is in the session's order (the first
+    /// exercise if it can't be found).
+    private var currentPosition: (block: Int, exercise: Int) {
+        guard let currentSlotID,
+            let (block, exercise) = findSlotIndex(in: plan, routineSlotID: currentSlotID)
+        else { return (0, 0) }
+        return (block, exercise)
+    }
+    private var currentBlockIndex: Int { currentPosition.block }
+    private var currentExerciseIndex: Int { currentPosition.exercise }
 
     private var currentBlock: PlanBlock? {
         plan.blocks[safe: currentBlockIndex]
@@ -2882,14 +2931,15 @@ struct ActiveWorkoutView: View {
                 setTimer.resumeIfScheduled()
                 setTimer.syncNow()
 
+                // P5: skipped exercises and the current one. The order is
+                // already in `plan`.
+                restoreSessionLayout()
                 // 0) initialize session plans from snapshots
                 initializeSessionPlans()
                 // 0a) overlay persisted session plans (cold resume — takes precedence)
                 restoreSessionPlansFromAppState()
                 // P2: restore (or freeze) each slot's complete base plan.
                 freezeOrRestoreSessionBases()
-                // 0b) restore cursor position from AppState (cold resume)
-                restorePositionFromAppState()
                 // 0c) load last-performance prefill suggestions (Slice 2) so
                 //     tier-4 seeding can use them. Must run before seeding.
                 loadLastPerformancePrefill()
@@ -2930,8 +2980,7 @@ struct ActiveWorkoutView: View {
                     clearPersistedRestState()
                 }
             }
-            .onChange(of: currentBlockIndex) { _, _ in persistPosition() }
-            .onChange(of: currentExerciseIndex) { _, _ in persistPosition() }
+            .onChange(of: currentSlotID) { _, _ in persistSessionLayout() }
             // Cardio Slice 8 patch. Unlike History — which was simply not
             // observing the preference — the cardio rows render `draft.unit`,
             // which is **state**, seeded when the draft was created. The body
@@ -3200,29 +3249,85 @@ struct ActiveWorkoutView: View {
         // The finish itself is felt once it has succeeded (`finishWorkout`).
         AppHaptics.play(HapticPolicy.cue(for: action))
         switch action {
-        case .advanceExercise(let idx):
-            currentExerciseIndex = idx
-        case .advanceBlock:
-            currentBlockIndex += 1
-            currentExerciseIndex = 0
+        case .advanceExercise, .advanceBlock:
+            step(by: 1)
         case .confirmFinish:
-            // Always confirm before finishing. Reaching the last step must
-            // never finish the workout outright — otherwise spam-tapping Next
-            // near the end finishes accidentally. With routine changes
-            // pending, the Save Routine Changes sheet is the confirmation;
-            // otherwise the plain Finish / Cancel dialog.
-            let rows = routineChangeRows(
-                requests: routineTemplateRequests(
-                    exercises: plan.blocks.flatMap(\.exercises),
-                    sessionPlans: sessionPlans),
-                exercises: plan.blocks.flatMap(\.exercises),
-                originalName: { fetchExercise(by: $0)?.name })
-            if rows.isEmpty {
-                showFinishConfirm = true
-            } else {
-                routineChangesSheet = RoutineChangesPresentation(rows: rows)
-            }
+            requestFinish()
         }
+    }
+
+    /// Moves to the previous or next exercise in the session's order. Returns
+    /// false at either end.
+    @discardableResult
+    private func step(by offset: Int) -> Bool {
+        guard let currentSlotID = currentExercise?.routineSlotID,
+            let target = plan.slotID(from: currentSlotID, offset: offset)
+        else { return false }
+        self.currentSlotID = target
+        return true
+    }
+
+    /// Asks to finish, from whichever exercise is on screen (P5).
+    ///
+    /// Always confirm before finishing. Reaching the last step must never
+    /// finish the workout outright — otherwise spam-tapping Next near the end
+    /// finishes accidentally. With routine changes pending, the Save Routine
+    /// Changes sheet is the confirmation; otherwise the plain Finish / Cancel
+    /// dialog.
+    private func requestFinish() {
+        let rows = routineChangeRows(
+            requests: routineTemplateRequests(
+                exercises: plan.blocks.flatMap(\.exercises),
+                sessionPlans: sessionPlans),
+            exercises: plan.blocks.flatMap(\.exercises),
+            originalName: { fetchExercise(by: $0)?.name })
+        if rows.isEmpty {
+            showFinishConfirm = true
+        } else {
+            routineChangesSheet = RoutineChangesPresentation(rows: rows)
+        }
+    }
+
+    // MARK: - Session layout (P5)
+    //
+    // The controls that call `jump`, `moveUnit` and `setSkipped` are slice 2.
+    // None of them touches logged sets, drafts, prescriptions or the rest timer.
+
+    /// Goes straight to an exercise, logged or skipped ones included.
+    private func jump(to slotID: UUID) {
+        guard slotID != currentSlotID,
+            findSlotIndex(in: plan, routineSlotID: slotID) != nil
+        else { return }
+        currentSlotID = slotID
+        AppHaptics.play(.workoutStepChanged)
+    }
+
+    /// Goes to a block as a whole: for a superset, to its current round.
+    private func jump(toBlock block: PlanBlock) {
+        guard
+            let target = block.jumpTarget(
+                skipped: skippedSlotIDs,
+                setCount: { effectiveSetCount(for: $0, resolvedTemplates: $0.templates) },
+                isComplete: { isWorkingSetComplete(exercise: $0, setIndex: $1) })
+        else { return }
+        jump(to: target)
+    }
+
+    /// Moves an exercise, or its whole superset, within this session.
+    private func moveUnit(containing slotID: UUID, to destination: Int) {
+        guard plan.moveUnit(containing: slotID, to: destination) else { return }
+        // Every other way back into the session, and a Finish from the Routine
+        // Editor, read the plan from here.
+        activeGuard.activePlan = plan
+        persistSessionLayout()
+    }
+
+    private func setSkipped(_ isSkipped: Bool, slotID: UUID) {
+        guard isSkipped != skippedSlotIDs.contains(slotID),
+            findSlotIndex(in: plan, routineSlotID: slotID) != nil
+        else { return }
+        if isSkipped { skippedSlotIDs.insert(slotID) } else { skippedSlotIDs.remove(slotID) }
+        persistSessionLayout()
     }
 
     // MARK: - Finish helpers
@@ -3409,10 +3514,8 @@ struct ActiveWorkoutView: View {
         else { return ExerciseSwitchDeletionImpact() }
 
         var setCounts: [UUID: Int] = [:]
-        for ex in block.exercises {
-            setCounts[ex.routineSlotID] = effectiveSetCount(
-                for: ex, resolvedTemplates: ex.templates
-            )
+        for (ex, count) in zip(block.exercises, roundSetCounts(in: block)) {
+            setCounts[ex.routineSlotID] = count
         }
 
         return exerciseSwitchDeletionImpact(
@@ -3887,10 +3990,8 @@ struct ActiveWorkoutView: View {
     {
         let slotOrder = block.exercises.map(\.routineSlotID)
         var setCounts: [UUID: Int] = [:]
-        for ex in block.exercises {
-            setCounts[ex.routineSlotID] = effectiveSetCount(
-                for: ex, resolvedTemplates: ex.templates
-            )
+        for (ex, count) in zip(block.exercises, roundSetCounts(in: block)) {
+            setCounts[ex.routineSlotID] = count
         }
         var loggedBySlot: [UUID: Set<Int>] = [:]
         for slot in slotOrder {
@@ -3976,16 +4077,7 @@ struct ActiveWorkoutView: View {
     }
 
     private func prev() {
-        if currentExerciseIndex > 0 {
-            currentExerciseIndex -= 1
-        } else if currentBlockIndex > 0 {
-            currentBlockIndex -= 1
-            let exCount =
-                plan.blocks[safe: currentBlockIndex]?.exercises.count ?? 0
-            currentExerciseIndex = max(0, exCount - 1)
-        } else {
-            return
-        }
+        guard step(by: -1) else { return }
         AppHaptics.play(.workoutStepChanged)
     }
 
@@ -4561,10 +4653,10 @@ struct ActiveWorkoutView: View {
                                 // base round rest, final-round transition
                                 // replacement, and last-set-of-workout
                                 // suppression. Side effects stay in the view.
+                                let roundCounts = roundSetCounts(
+                                    in: block, logging: exercise)
                                 let participants: [SupersetRoundParticipant] =
-                                    block.exercises.map { ex in
-                                        let sc = effectiveSetCount(
-                                            for: ex, resolvedTemplates: ex.templates)
+                                    zip(block.exercises, roundCounts).map { ex, sc in
                                         let participates = parentSetIndex < sc
                                         return SupersetRoundParticipant(
                                             participates: participates,
@@ -4587,12 +4679,13 @@ struct ActiveWorkoutView: View {
                                 let ctx = SupersetRoundContext(
                                     setIndex: parentSetIndex,
                                     participants: participants,
-                                    lastRoundIndex: lastRoundIndex(in: block),
+                                    lastRoundIndex: SupersetRoundMath
+                                        .lastRoundIndex(setCounts: roundCounts),
                                     supersetRoundRestSeconds:
                                         block.supersetRoundRestSeconds,
                                     blockRestAfterSeconds: block.restAfterSeconds,
                                     isLastBlockOfWorkout:
-                                        currentBlockIndex == plan.blocks.count - 1,
+                                        isLastRemainingBlock(of: exercise),
                                     // Unused by this planner entry-point.
                                     isLastExerciseOfBlock: false
                                 )
@@ -4629,13 +4722,10 @@ struct ActiveWorkoutView: View {
                                     for: exercise, resolvedTemplates: exercise.templates)
                                 let isLastWorkingSet =
                                     parentSetIndex == exSetCount - 1
-                                let isLastSetOfWorkout: Bool = {
-                                    guard let cb = currentBlock else { return false }
-                                    return currentBlockIndex == plan.blocks.count - 1
-                                        && currentExerciseIndex
-                                            == cb.exercises.count - 1
-                                        && isLastWorkingSet
-                                }()
+                                let isLastSetOfWorkout =
+                                    isLastWorkingSet
+                                    && isLast(exercise, in: block)
+                                    && isLastRemainingBlock(of: exercise)
                                 if let r = RestPlanner
                                     .restSecondsAfterFinalDropInExercise(
                                         setIndex: parentSetIndex,
@@ -4787,7 +4877,7 @@ struct ActiveWorkoutView: View {
             // suppression. The view returns the planner's result directly.
             // (Non-superset blocks no longer apply any `restAfterSeconds`
             // post-processing — that legacy additive was removed.)
-            let isLastBlock = currentBlockIndex == plan.blocks.count - 1
+            let isLastBlock = isLastRemainingBlock(of: exercise)
             // The planner uses `isLastExerciseOfBlock` to fire the final-round
             // transition rest and last-set-of-workout suppression exactly once,
             // on the log that COMPLETES the final round. For uneven supersets
@@ -4797,9 +4887,7 @@ struct ActiveWorkoutView: View {
             // block order (e.g. A=3, B=2: round 2 completes on A, not B). For
             // equal-set supersets every exercise participates in every round, so
             // the last participant is the last exercise — behavior unchanged.
-            let blockSetCounts = block.exercises.map {
-                effectiveSetCount(for: $0, resolvedTemplates: $0.templates)
-            }
+            let blockSetCounts = roundSetCounts(in: block, logging: exercise)
             let lastParticipantIdx =
                 SupersetRoundMath.lastParticipantIndex(
                     setCounts: blockSetCounts, roundIndex: idx)
@@ -4807,12 +4895,10 @@ struct ActiveWorkoutView: View {
             let loggedExerciseIdx =
                 block.exercises.firstIndex {
                     $0.routineSlotID == exercise.routineSlotID
-                } ?? currentExerciseIndex
+                } ?? 0
             let isLastExerciseOfBlock = loggedExerciseIdx == lastParticipantIdx
             let participants: [SupersetRoundParticipant] =
-                block.exercises.map { ex in
-                    let sc = effectiveSetCount(
-                        for: ex, resolvedTemplates: ex.templates)
+                zip(block.exercises, blockSetCounts).map { ex, sc in
                     let participates = idx < sc
                     let curKind: SetKind =
                         ex.templates[safe: idx]?.kind ?? .working
@@ -4838,7 +4924,8 @@ struct ActiveWorkoutView: View {
                 SupersetRoundContext(
                     setIndex: idx,
                     participants: participants,
-                    lastRoundIndex: lastRoundIndex(in: block),
+                    lastRoundIndex: SupersetRoundMath
+                        .lastRoundIndex(setCounts: blockSetCounts),
                     supersetRoundRestSeconds: block.supersetRoundRestSeconds,
                     blockRestAfterSeconds: block.restAfterSeconds,
                     isLastBlockOfWorkout: isLastBlock,
@@ -4868,12 +4955,10 @@ struct ActiveWorkoutView: View {
                 // current-set dropset, technique-based dropsets, warmup) remain inline.
                 let exSetCount = effectiveSetCount(
                     for: exercise, resolvedTemplates: exercise.templates)
-                let isLastBlock = currentBlockIndex == plan.blocks.count - 1
-                let isLastExerciseOfBlock =
-                    currentExerciseIndex == block.exercises.count - 1
                 let isLastSetOfWorkout =
-                    isLastBlock && isLastExerciseOfBlock
-                    && (idx == exSetCount - 1)
+                    idx == exSetCount - 1
+                    && isLast(exercise, in: block)
+                    && isLastRemainingBlock(of: exercise)
                 let nextKind: SetKind? =
                     (idx + 1 < exSetCount)
                         ? (exercise.templates[safe: idx + 1]?.kind ?? .working)
@@ -4900,18 +4985,13 @@ struct ActiveWorkoutView: View {
         // accounts for transition replacement via `block.restAfterSeconds`).
 
         // --- Prevent rest after the very last set of the workout ---
-        if let currentBlock = currentBlock {
-            let isLastBlock = currentBlockIndex == plan.blocks.count - 1
-            let isLastExercise =
-                currentExerciseIndex == currentBlock.exercises.count - 1
-            let isLastSet =
-                idx
-                    == effectiveSetCount(
-                        for: exercise, resolvedTemplates: exercise.templates)
-                    - 1
-            if isLastBlock && isLastExercise && isLastSet {
-                return nil
-            }
+        let isLastSet =
+            idx
+                == effectiveSetCount(
+                    for: exercise, resolvedTemplates: exercise.templates)
+                - 1
+        if isLastSet, isLast(exercise, in: block), isLastRemainingBlock(of: exercise) {
+            return nil
         }
 
         return restSec
@@ -4949,19 +5029,32 @@ struct ActiveWorkoutView: View {
             in: ctx)
     }
 
-    /// 0-based index of the final round in a superset block.
-    ///
-    /// Rounds are driven by the **maximum** effective set count across all
-    /// exercises in the block, not the first exercise's count. This supports
-    /// uneven supersets (e.g. A=3, B=2): the block runs `max` rounds and the
-    /// shorter exercise simply drops out of the later rounds — no
-    /// equalization, no phantom sets. For equal-set supersets the max equals
-    /// every exercise's count, so behavior is unchanged.
-    private func lastRoundIndex(in block: PlanBlock) -> Int {
-        let setCounts = block.exercises.map {
-            effectiveSetCount(for: $0, resolvedTemplates: $0.templates)
+    /// Each member's set count for the superset's rounds. Rounds follow the
+    /// longest member (uneven supersets), and skipped members sit out (P5).
+    private func roundSetCounts(
+        in block: PlanBlock, logging exercise: PlanExercise? = nil
+    ) -> [Int] {
+        block.roundSetCounts(
+            skipped: skippedSlotIDs, logging: exercise?.routineSlotID,
+            setCount: { effectiveSetCount(for: $0, resolvedTemplates: $0.templates) })
+    }
+
+    /// Whether nothing in this block follows `exercise`, skipped ones aside.
+    private func isLast(_ exercise: PlanExercise, in block: PlanBlock) -> Bool {
+        block.exercises.last {
+            $0.routineSlotID == exercise.routineSlotID
+                || !skippedSlotIDs.contains($0.routineSlotID)
+        }?.routineSlotID == exercise.routineSlotID
+    }
+
+    /// Whether finishing this exercise's block ends the workout, so its last
+    /// set needs no rest. By the logged exercise, not the one on screen, and
+    /// false while an earlier exercise still has sets to do.
+    private func isLastRemainingBlock(of exercise: PlanExercise) -> Bool {
+        plan.isLastRemainingBlock(of: exercise.routineSlotID, skipped: skippedSlotIDs) { other in
+            (0..<effectiveSetCount(for: other, resolvedTemplates: other.templates))
+                .contains { !isWorkingSetComplete(exercise: other, setIndex: $0) }
         }
-        return SupersetRoundMath.lastRoundIndex(setCounts: setCounts)
     }
 
     /// Advance focus after logging within a superset. Focus moves to the
@@ -4984,18 +5077,20 @@ struct ActiveWorkoutView: View {
         setIndex idx: Int,
         in block: PlanBlock
     ) {
-        guard block.isSuperset else { return }
+        // Only within the superset on screen: a set can complete by its timer
+        // after the user has moved on, and must not pull them back.
+        guard block.isSuperset,
+            block.exercises.contains(where: { $0.routineSlotID == currentSlotID })
+        else { return }
 
-        let setCounts = block.exercises.map {
-            effectiveSetCount(for: $0, resolvedTemplates: $0.templates)
-        }
+        let setCounts = roundSetCounts(in: block)
         if let next = SupersetRoundMath.nextLoggableSlot(
             setCounts: setCounts,
             isComplete: { i, s in
                 isWorkingSetComplete(exercise: block.exercises[i], setIndex: s)
             }
         ) {
-            currentExerciseIndex = next.exercise
+            currentSlotID = block.exercises[next.exercise].routineSlotID
         }
         // nil → every set in the block is complete; keep focus where it is.
     }

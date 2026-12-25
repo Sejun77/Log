@@ -15,8 +15,23 @@ enum WorkoutResumeService {
     ///
     /// **Fallback path** – routine is missing or `routineID` is nil: build a
     /// flat single-exercise-per-block plan from `Workout.items`.
+    ///
+    /// Either way the session's own exercise order is then restored from its
+    /// stored layout (P5). Without a readable one the order is the source's.
     @MainActor
     static func rebuildPlan(
+        for workout: Workout,
+        in context: ModelContext
+    ) -> WorkoutPlan? {
+        guard var plan = planInSourceOrder(for: workout, in: context) else { return nil }
+        let appState = try? context.fetch(FetchDescriptor<AppState>()).first
+        SessionLayout.decode(appState?.sessionLayoutJSON, workoutID: workout.id)?
+            .apply(to: &plan)
+        return plan
+    }
+
+    @MainActor
+    private static func planInSourceOrder(
         for workout: Workout,
         in context: ModelContext
     ) -> WorkoutPlan? {

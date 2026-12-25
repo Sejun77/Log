@@ -1,6 +1,6 @@
 # Log — Active Workout and History Editing Roadmap
 
-**Status:** P0 and P0.1 merged into `main` (merge `57e171f`), P1 merged (merge `c14d786`), 2026-12-24; P2 and P2.1 merged (merge `68a3cb0`), 2026-12-24. P3 merged (merge `57124e9`), 2026-12-24. **Milestone 1 complete.** P4 merged (merge `e442c36`), 2026-12-25. Milestone 2 in progress; P5 not started.  
+**Status:** P0 and P0.1 merged into `main` (merge `57e171f`), P1 merged (merge `c14d786`), 2026-12-24; P2 and P2.1 merged (merge `68a3cb0`), 2026-12-24. P3 merged (merge `57124e9`), 2026-12-24. **Milestone 1 complete.** P4 merged (merge `e442c36`), 2026-12-25. Milestone 2 in progress. P5 on `feature/p5-session-navigation-layout`: slice 1 (layout and navigation foundation) done, not merged; slice 2 (controls) not started.  
 **Last consolidated:** 2026-12-24  
 **Source:** User-approved product decisions and Claude's read-only architecture audit.  
 **Purpose:** Durable source of truth for implementation, independent of chat context.
@@ -162,7 +162,7 @@ Checklist values indicate completion only when implementation and appropriate ve
 | P2 | Merged | P2 `0a6a775`, P2.1 `958f725`; merge `68a3cb0` (pushed) | 2026-12-24: `SessionPrescriptionTests` 15 (new) plus 15 related classes (switch, resume, session plan, alternatives, routine update, lifecycle): 412 tests pass in Debug. With `-O` (whole module): 114 tests pass. Debug and Release Simulator builds succeed. Simulator start/resume check passed (see notes). P2.1: `SessionPrescriptionTests` 23 (8 new); 18 classes, 489 tests pass in Debug; 80 tests pass with `-O`; Debug and Release builds succeed. | See P2 and P2.1 notes below |
 | P3 | Merged | `70207cd`, presentation fix `c93f5e7`; merge `57124e9` (pushed) | 2026-12-24: `WorkoutFinalizerTests` 14 (new) plus 34 related classes (lifecycle, History, summary, grouping, analytics, prefill, CSV, switch, resume, session plans, localization): 782 tests pass in Debug. With `-O` (whole module), 10 classes: 138 pass. Debug and Release Simulator builds succeed. Presentation fix: `HistoryItemStatusLabelTests` 6 (new) with 6 related classes, 183 pass in Debug; 20 pass with `-O`; both builds succeed. | See P3 notes below |
 | P4 | Merged | slice 1 `b85ed4a`, slice 2 `47aae03`; merge `e442c36` (pushed) | 2026-12-25: `SessionPlanEditingTests` 23 (new). Full `LogTests` (2,942 tests, 1 opt-in skip): 0 failures in Debug and with `-O`, run one after the other; `MainThreadStallMonitorTests.test_recordsALongPass`, which failed under parallel load in slice 1, passes in both. `PlanEditorTests` (5 UI tests) pass on disposable Simulators. Debug and Release Simulator builds succeed. | See P4 slice 1 and slice 2 notes below |
-| P5 | Not started | — | — | |
+| P5 | Slice 1 done, not merged | `feature/p5-session-navigation-layout` | 2026-12-25: `SessionLayoutTests` 22 (new). Full `LogTests` (2,964 tests, 1 opt-in skip): 0 failures in Debug and with `-O`, run one after the other. The first `-O` run ended before any test ("runner hung before establishing connection"); the re-run passed. Debug and Release Simulator builds succeed. On-screen checks with temporary buttons (removed before commit); the 5 `PlanEditorTests` UI tests pass. | See P5 slice 1 notes below |
 | P6 | Not started | — | — | |
 | P7 | Not started | — | — | |
 | P8 | Not started | — | — | |
@@ -373,6 +373,32 @@ Checklist values indicate completion only when implementation and appropriate ve
   - Weights in the plan are warm-up weights only; the prescription has no working-set weight field.
   - Save Routine Changes still offers only the quick fields (P8).
   - "Add Segment" opens only from its label, not from the empty part of its row. This is in the unchanged shared cardio editor.
+  - Not installed on a device.
+
+### P5 slice 1 notes: layout and navigation, no controls (2026-12-25)
+
+- **Representation** (`Log/Services/SessionLayout.swift`): in memory, `WorkoutPlan.blocks` is the session order. `SessionLayout` in `AppState.sessionLayoutJSON` stores the workout's ID, the ordered blocks of `routineSlotID`s, the current slot and the skipped slots. No SwiftData schema change. The old block/exercise indices are still written, for sessions without a layout.
+- **When it is stored:** at session start or resume (in the existing "session active" save), after a move or a skip, and when the current exercise changes (where the position was already saved). Ordinary set logging adds no write.
+- **Cold resume:** `WorkoutResumeService.rebuildPlan` applies the stored order to the rebuilt plan, so every caller gets it, the Routine Editor's Start New included. A routine reordered during a workout no longer reorders that workout.
+- **Reading is tolerant:** a missing or unreadable layout, or one from another workout, leaves the routine's order as before. A damaged entry costs only itself. Unknown slots are ignored, and exercises the layout doesn't list follow the listed ones. Applying a layout never adds, removes or splits exercises.
+- **Reorder:** `WorkoutPlan.moveUnit` moves a single exercise or a whole superset. After the routine is deleted (one block per exercise), superset members still move together.
+- **Navigation:** the screen tracks the current slot, not indices. Next and Back walk the session order through superset members, skipped exercises included. `jump(to:)` goes to any exercise; `jump(toBlock:)` goes to a superset's current round.
+- **Skip:** reversible, kept in place, sets kept. A skipped superset member sits out the rounds: it neither blocks the others' sets nor holds back the round's rest. History's status still comes only from logged sets.
+- **Rest:** moving, jumping and skipping never touch the timer. Calculations use the logged exercise, not the one on screen, so a set that completes after the user has moved on is handled correctly.
+  - **Changed:** the last set of the final exercise now starts its rest when earlier, unskipped exercises still have sets to do. It used to have none, whatever was left.
+- **Finish:** `requestFinish()` works from any exercise. The finalizer follows the session order (`sessionOrder`); routine order is never written. Finish and Discard clear the layout.
+- **Failed layout save:** shown by the existing unsaved banner and retried with the session plans. The latest layout stays in memory (`ActiveWorkoutGuard.sessionLayout`).
+- **Seen on screen** (disposable Simulators, temporary buttons calling the real functions):
+  - jump and move with the rest still running and the same exercise on screen; Next and Back in the new order;
+  - superset rounds with their round rest, then a jump back and a set whose own rest replaced it;
+  - a skipped member not blocking the superset; order, skip and current exercise after a relaunch; unskip;
+  - Finish from the first exercise, and History in the session's order.
+- **Tests only:** failed saves, routines edited or deleted mid-session, malformed layouts, the Routine Editor finish.
+- **Slice 2 must:** add the controls, which call `jump`, `moveUnit`, `setSkipped` and `requestFinish` in `ActiveWorkoutView`, and decide whether logging a set on a skipped exercise unskips it. Today it stays skipped until unskipped.
+- **Remaining:**
+  - The banner says "Plan changes not saved" for a failed layout save too.
+  - An exercise removed from the routine during a workout still disappears from a cold-resumed session. Its logged sets are kept and recorded at Finish, after the others (unchanged behavior).
+  - Switching a superset member after unskipping another can remove sets logged ahead of it. The existing confirmation states the count first.
   - Not installed on a device.
 
 ## 8. Agent handoff rules

@@ -213,9 +213,9 @@ final class HistorySchemaCompatibilityTests: SwiftDataTestHarness {
 
     // MARK: - 4) Session layout fallback
 
-    /// Nothing reads `sessionLayoutJSON` yet: resume builds the routine's own
-    /// layout whether it is nil or holds anything at all.
-    func testResumeUsesTheRoutineLayoutWhateverTheSessionLayoutHolds() throws {
+    /// Without a readable layout for this workout (nil, or anything else),
+    /// resume builds the routine's own order. See `SessionLayoutTests`.
+    func testResumeUsesTheRoutineLayoutWithoutAReadableSessionLayout() throws {
         func block(_ name: String, order: Int) -> RoutineBlock {
             let exercise = Exercise(name: name)
             context.insert(exercise)
