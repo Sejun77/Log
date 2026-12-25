@@ -39,6 +39,7 @@ struct RestOverlayScreen: View {
                             .foregroundStyle(.white)
                             .shadow(radius: 2)
                     }
+                    .accessibilityLabel("Close")
                     .padding(.top, 16)
                     .padding(.trailing, 16)
                 }

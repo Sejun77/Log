@@ -90,6 +90,8 @@ struct ActiveWorkoutView: View {
     /// Exercises the user explicitly skipped (P5). Reversible, and no logged
     /// set or plan depends on it; History derives its status from the sets.
     @State private var skippedSlotIDs: Set<UUID> = []
+    @State private var showJumpSheet = false
+    @State private var showReorderSheet = false
     @State private var showEndConfirm = false
     @State private var showFinishConfirm = false
     /// The finish request chosen in the finish confirmation or the Save
@@ -1619,10 +1621,6 @@ struct ActiveWorkoutView: View {
     /// succeeds. Never called from set logging.
     @discardableResult
     private func persistSessionPlans() -> Bool {
-        // P5: a failed layout save is reported and retried here too.
-        if sessionPlanSave.isUnsaved, let layout = sessionLayout() {
-            try? layout.write(to: BootstrapRoot.fetchOrCreateAppState(in: ctx))
-        }
         let stored = SessionPrescription.persist(sessionPlans, in: ctx, state: &sessionPlanSave)
         // P3: so a Finish from the Routine Editor records these, not the
         // older stored plans.
@@ -1630,10 +1628,12 @@ struct ActiveWorkoutView: View {
         return stored
     }
 
-    /// P2.1 — persists again only when the last persist failed. Used by the
-    /// banner's Retry, by leaving the foreground, and before the exits.
-    private func retrySessionPlansIfUnsaved() {
-        if sessionPlanSave.isUnsaved { persistSessionPlans() }
+    /// P2.1 — persists again what the last persist failed to store: the
+    /// layout (P5), the plans, or both. Used by the banner's Retry, by leaving
+    /// the foreground, and before the exits.
+    private func retryUnsavedChanges() {
+        if sessionPlanSave.isLayoutUnsaved { persistSessionLayout() }
+        if sessionPlanSave.failure != nil { persistSessionPlans() }
     }
 
     /// P2.1 — Save & Exit. Unsaved session plans are retried first, so the
@@ -1642,7 +1642,7 @@ struct ActiveWorkoutView: View {
     /// asks before leaving with the last saved plans (`ignoringSessionPlans`).
     private func saveAndExit(ignoringSessionPlans: Bool = false) {
         if !ignoringSessionPlans {
-            retrySessionPlansIfUnsaved()
+            retryUnsavedChanges()
             if let blocker = sessionPlanSave.saveAndExitBlocker {
                 if blocker == .sessionPlansNotSaved {
                     AppHaptics.play(.actionRejected)
@@ -1735,20 +1735,12 @@ struct ActiveWorkoutView: View {
 
     /// Stores the layout after a move, a skip or a change of exercise (P5).
     /// Logging a set reaches this only when a superset moves on to its next
-    /// exercise, which always saved the position. A failure shows the unsaved
-    /// banner, and is retried with the session plans.
+    /// exercise, which always saved the position, or when the exercise was
+    /// skipped. A failure shows the unsaved banner.
     private func persistSessionLayout() {
         guard let layout = sessionLayout() else { return }
         activeGuard.sessionLayout = layout
-        do {
-            // On its own, so plans that can't be encoded don't hold it back.
-            try layout.persist(in: ctx)
-            retrySessionPlansIfUnsaved()
-        } catch {
-            print("[ActiveWorkout] saving the session layout failed: \(error)")
-            sessionPlanSave.failure = .save
-            activeGuard.unsavedSessionPlans = sessionPlans
-        }
+        layout.persist(in: ctx, state: &sessionPlanSave)
     }
 
     /// Sets `rest.stableNotificationID` from persisted AppState so that
@@ -2383,27 +2375,37 @@ struct ActiveWorkoutView: View {
         if let block = currentBlock, let exercise = currentExercise {
             VStack(spacing: 16) {
                 // Header
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(plan.routineName)
-                        .font(.dsBody.weight(.semibold))
+                HStack(alignment: .center) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(plan.routineName)
+                            .font(.dsBody.weight(.semibold))
 
-                    Text(
-                        BlockProgressLabel.text(
-                            position: currentBlockIndex + 1,
-                            total: plan.blocks.count,
-                            isSuperset: block.isSuperset
+                        Text(
+                            BlockProgressLabel.text(
+                                position: currentBlockIndex + 1,
+                                total: plan.blocks.count,
+                                isSuperset: block.isSuperset
+                            )
                         )
-                    )
-                    .font(.dsBodySecondary)
-                    .foregroundStyle(.secondary)
+                        .font(.dsBodySecondary)
+                        .foregroundStyle(.secondary)
 
-                    blockTitleText(
-                        for: block,
-                        currentIndex: currentExerciseIndex
-                    )
-                    .font(.dsBody)
+                        blockTitleText(
+                            for: block,
+                            currentIndex: currentExerciseIndex
+                        )
+                        .font(.dsBody)
+
+                        if skippedSlotIDs.contains(exercise.routineSlotID) {
+                            Text("Skipped")
+                                .font(.dsCaption)
+                                .foregroundStyle(.secondary)
+                                .accessibilityIdentifier("currentExerciseSkipped")
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    exerciseMenu(for: exercise)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal)
 
                 List {
@@ -2683,7 +2685,8 @@ struct ActiveWorkoutView: View {
                 // Non-blocking; Retry persists again from memory.
                 .safeAreaInset(edge: .top, spacing: 0) {
                     if sessionPlanSave.isUnsaved {
-                        SessionPlanUnsavedBanner(onRetry: { persistSessionPlans() })
+                        SessionPlanUnsavedBanner(
+                            title: sessionPlanSave.bannerTitle, onRetry: retryUnsavedChanges)
                     }
                 }
                 // Back / Next-Finish navigation, hosted as the List's bottom
@@ -3029,7 +3032,7 @@ struct ActiveWorkoutView: View {
                         commitEditPlanNotes(slotID: currentExercise?.routineSlotID)
                         persistSessionPlans()
                     } else {
-                        retrySessionPlansIfUnsaved()
+                        retryUnsavedChanges()
                     }
                 }
             }
@@ -3290,8 +3293,7 @@ struct ActiveWorkoutView: View {
 
     // MARK: - Session layout (P5)
     //
-    // The controls that call `jump`, `moveUnit` and `setSkipped` are slice 2.
-    // None of them touches logged sets, drafts, prescriptions or the rest timer.
+    // None of this touches logged sets, drafts, prescriptions or the rest timer.
 
     /// Goes straight to an exercise, logged or skipped ones included.
     private func jump(to slotID: UUID) {
@@ -3313,9 +3315,11 @@ struct ActiveWorkoutView: View {
         jump(to: target)
     }
 
-    /// Moves an exercise, or its whole superset, within this session.
-    private func moveUnit(containing slotID: UUID, to destination: Int) {
-        guard plan.moveUnit(containing: slotID, to: destination) else { return }
+    /// Applies the Reorder sheet's order to this session.
+    private func saveOrder(_ reordered: WorkoutPlan) {
+        guard reordered.slotIDs != plan.slotIDs else { return }
+        plan.blocks = reordered.blocks
+        AppHaptics.play(.selectionChanged)
         // Every other way back into the session, and a Finish from the Routine
         // Editor, read the plan from here.
         activeGuard.activePlan = plan
@@ -3330,6 +3334,41 @@ struct ActiveWorkoutView: View {
         persistSessionLayout()
     }
 
+    /// The exercise menu beside the title, with its sheets.
+    private func exerciseMenu(for exercise: PlanExercise) -> some View {
+        let slotID = exercise.routineSlotID
+        let isSkipped = skippedSlotIDs.contains(slotID)
+        return SessionExerciseMenu(
+            slotID: slotID,
+            isSkipped: isSkipped,
+            canReorder: plan.movableUnits.count > 1,
+            onJump: { showJumpSheet = true },
+            onReorder: { showReorderSheet = true },
+            onToggleSkip: {
+                AppHaptics.play(.selectionChanged)
+                setSkipped(!isSkipped, slotID: slotID)
+            },
+            onFinish: requestFinish
+        )
+        .equatable()
+        .sheet(isPresented: $showJumpSheet) {
+            JumpToExerciseSheet(
+                plan: plan, currentSlotID: slotID, skippedSlotIDs: skippedSlotIDs,
+                progress: { exercise in
+                    let total = effectiveSetCount(
+                        for: exercise, resolvedTemplates: exercise.templates)
+                    let logged = loggedByExercise[exercise.routineSlotID, default: []]
+                    return .init(logged: logged.count { $0 >= 0 && $0 < total }, total: total)
+                },
+                onSelect: jump(to:), onSelectBlock: jump(toBlock:),
+                onSetSkipped: { setSkipped($0, slotID: $1) })
+        }
+        .sheet(isPresented: $showReorderSheet) {
+            ReorderExercisesSheet(
+                plan: plan, skippedSlotIDs: skippedSlotIDs, onSave: saveOrder)
+        }
+    }
+
     // MARK: - Finish helpers
 
     private func finishWorkout(_ request: FinishRequest) {
@@ -3342,7 +3381,7 @@ struct ActiveWorkoutView: View {
         // Finish that then fails leaves them stored for the resume. A
         // successful Finish clears them by design; Save Routine Changes and
         // the record read the in-memory plans, so nothing is lost either way.
-        retrySessionPlansIfUnsaved()
+        retryUnsavedChanges()
         let changes = request.selectedChanges
         let routineChangesSaved =
             changes.isEmpty ? false : saveRoutineChanges(changes)
@@ -4129,6 +4168,7 @@ struct ActiveWorkoutView: View {
             )
         }
         try? ctx.save()
+        setSkipped(false, slotID: slotID)  // doing it is unskipping it
         return true
     }
 
@@ -4184,6 +4224,7 @@ struct ActiveWorkoutView: View {
             wi.setLogs.append(log)
         }
         try? ctx.save()
+        setSkipped(false, slotID: slotID)
         return true
     }
 
@@ -4532,6 +4573,7 @@ struct ActiveWorkoutView: View {
         drops[parentSetIndex, default: []].insert(subIndex)
         dropsLoggedByExercise[slotID] = drops
         try? ctx.save()
+        setSkipped(false, slotID: slotID)
         return true
     }
 

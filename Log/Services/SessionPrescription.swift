@@ -357,9 +357,25 @@ struct SessionPlanSaveState: Equatable {
         case save
     }
 
+    /// The plans' last persist failed.
     var failure: Failure?
+    /// The exercise layout's last persist failed (P5): order, skips and
+    /// position. Kept apart so the message and the retry match what is unsaved.
+    var isLayoutUnsaved = false
 
-    var isUnsaved: Bool { failure != nil }
+    var isUnsaved: Bool { failure != nil || isLayoutUnsaved }
+
+    /// What the unsaved banner says is not stored.
+    var bannerTitle: String {
+        switch (failure != nil, isLayoutUnsaved) {
+        case (true, true):
+            return String(localized: "Plan and exercise list changes not saved")
+        case (false, true):
+            return String(localized: "Exercise list changes not saved")
+        default:
+            return String(localized: "Plan changes not saved")
+        }
+    }
 
     /// For the console line when Save & Exit stops on unsaved plans.
     struct UnsavedError: Error {}
@@ -370,6 +386,8 @@ struct SessionPlanSaveState: Equatable {
     /// retrying, so the user chooses between staying and leaving with the
     /// last saved plans.
     var saveAndExitBlocker: WorkoutExitFailure? {
+        // The layout always encodes, so only a save can have failed.
+        if isLayoutUnsaved { return .saveAndExit }
         switch failure {
         case nil: return nil
         case .save: return .saveAndExit

@@ -920,13 +920,13 @@ func sessionPlanHasEdits(_ session: SessionPlan?, for exercise: PlanExercise) ->
     return false
 }
 
-/// Every slot's finish-time state for `RoutineTemplateUpdate`, in workout
+/// Every routine slot's finish-time state for `RoutineTemplateUpdate`, in workout
 /// order. Pure; edit detection is `sessionPlanHasEdits`.
 func routineTemplateRequests(
     exercises: [PlanExercise],
     sessionPlans: [UUID: SessionPlan]
 ) -> [RoutineTemplateUpdate.SlotRequest] {
-    exercises.map { exercise in
+    exercises.filter(\.isInRoutine).map { exercise in
         let session = SessionPrescription.routineOffer(
             sessionPlans[exercise.routineSlotID], for: exercise)
         return RoutineTemplateUpdate.SlotRequest(

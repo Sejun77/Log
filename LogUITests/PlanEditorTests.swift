@@ -5,9 +5,7 @@ import XCTest
 ///
 /// Launches with `--ui-testing`, which WIPES THE STORE, so every test skips
 /// itself anywhere but a Simulator. The routine comes from `UITestFixtures`.
-final class PlanEditorTests: XCTestCase {
-
-    private var app: XCUIApplication!
+final class PlanEditorTests: ActiveWorkoutUITestCase {
 
     override func setUpWithError() throws {
         try super.setUpWithError()
@@ -19,11 +17,6 @@ final class PlanEditorTests: XCTestCase {
         discardSessionLeftByPreviousTest()
         startWorkout()
         #endif
-    }
-
-    override func tearDown() {
-        app = nil
-        super.tearDown()
     }
 
     // MARK: - Tests
@@ -220,74 +213,6 @@ final class PlanEditorTests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func launch(_ arguments: [String]) {
-        app = XCUIApplication()
-        app.launchArguments = arguments + ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
-        app.launch()
-        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 60))
-        allowNotificationsIfAsked()
-    }
-
-    private func allowNotificationsIfAsked() {
-        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow"]
-        if allow.waitForExistence(timeout: 3) { allow.tap() }
-    }
-
-    private var endButton: XCUIElement { app.navigationBars.buttons["End"].firstMatch }
-    private var startRow: XCUIElement { app.buttons["startWorkoutFromRoutineRow"].firstMatch }
-
-    private func discardSessionLeftByPreviousTest() {
-        guard !startRow.waitForExistence(timeout: 20) else { return }
-        resumeWorkout()
-        endButton.tap()
-        app.buttons["Discard Workout"].firstMatch.tap()
-        XCTAssertTrue(startRow.waitForExistence(timeout: 20))
-    }
-
-    private func resumeWorkout() {
-        if endButton.waitForExistence(timeout: 5) { return }
-        let resume = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Resume workout'")).firstMatch
-        XCTAssertTrue(resume.waitForExistence(timeout: 30))
-        resume.tap()
-        XCTAssertTrue(endButton.waitForExistence(timeout: 30))
-    }
-
-    private func startWorkout() {
-        startRow.tap()
-        let viaEditor = app.buttons["startWorkoutFromEditor"].firstMatch
-        if viaEditor.waitForExistence(timeout: 5) { viaEditor.tap() }
-        let begin = app.navigationBars.buttons["Start Workout"].firstMatch
-        XCTAssertTrue(begin.waitForExistence(timeout: 30))
-        wait(for: [expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: begin)], timeout: 30)
-        begin.tap()
-        allowNotificationsIfAsked()
-        XCTAssertTrue(endButton.waitForExistence(timeout: 30))
-    }
-
-    /// Logs one set (Finish needs logged work) and opens the workout's record.
-    private func finishAndOpenHistory() {
-        tapVisible(app.buttons["Log"].firstMatch)
-        app.buttons["Next"].firstMatch.tap()
-        let finish = app.buttons["Finish"].firstMatch
-        XCTAssertTrue(finish.waitForExistence(timeout: 10))
-        finish.tap()
-        shot("finish")
-        let only = app.buttons["Finish This Workout Only"].firstMatch
-        if only.waitForExistence(timeout: 5) {
-            only.tap()
-        } else {
-            app.sheets.buttons["Finish"].firstMatch.tap()
-        }
-        let history = app.tabBars.buttons["History"]
-        XCTAssertTrue(history.waitForExistence(timeout: 30))
-        history.tap()
-        shot("history list")
-        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Plan Fixture'")).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 20))
-        tapVisible(row)
-        XCTAssertTrue(app.staticTexts["Planned effort"].firstMatch.waitForExistence(timeout: 20))
-    }
-
     private func planCard(startingWith label: String) -> XCUIElement {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch
     }
@@ -315,8 +240,6 @@ final class PlanEditorTests: XCTestCase {
         row.tap()
     }
 
-    private func text(_ label: String) -> XCUIElement { app.staticTexts[label].firstMatch }
-
     private func stepper(_ label: String) -> XCUIElement { app.steppers[label].firstMatch }
 
     private func step(_ label: String, up: Bool) {
@@ -329,18 +252,6 @@ final class PlanEditorTests: XCTestCase {
         tapVisible(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch)
     }
 
-    private func tapVisible(_ element: XCUIElement) {
-        for _ in 0..<8 where !(element.exists && element.isHittable) { app.swipeUp(velocity: .slow) }
-        XCTAssertTrue(element.exists)
-        element.tap()
-    }
-
-    private func shot(_ name: String) {
-        let attachment = XCTAttachment(screenshot: app.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
-    }
 }
 
 private extension XCUIElement {

@@ -83,6 +83,42 @@ enum UITestFixtures {
         try? ctx.save()
     }
 
+    static let sessionLayoutArgument = "--ui-test-session-layout"
+
+    static func isSessionLayoutRequested(
+        arguments: [String] = ProcessInfo.processInfo.arguments
+    ) -> Bool {
+        arguments.contains("--ui-testing") && arguments.contains(sessionLayoutArgument)
+    }
+
+    /// Bench · Superset [Row, Curl] · Squat, with rests long enough to still be
+    /// running a few screens later.
+    static func seedSessionLayout(in ctx: ModelContext) {
+        func slot(_ name: String, sets: Int, order: Int = 0) -> RoutineExercise {
+            let exercise = Exercise(name: name, bodyPart: "Chest")
+            exercise.equipmentType = "Barbell"
+            ctx.insert(exercise)
+            let slot = RoutineExercise(exercise: exercise, order: order, setTemplates: [])
+            slot.prescription = SlotPrescription(
+                sets: sets, repMin: 8, repMax: 10,
+                restSecondsBetweenSets: 300, restSecondsAfterExercise: 300, rir: 2)
+            ctx.insert(slot)
+            return slot
+        }
+        let superset = RoutineBlock(
+            isSuperset: true, order: 1,
+            exercises: [
+                slot("Fixture Row", sets: 2), slot("Fixture Curl", sets: 2, order: 1),
+            ])
+        superset.supersetRoundRestSeconds = 200
+        let blocks = [
+            RoutineBlock(order: 0, exercises: [slot("Fixture Bench", sets: 2)]), superset,
+            RoutineBlock(order: 2, exercises: [slot("Fixture Squat", sets: 1)]),
+        ]
+        ctx.insert(Routine(name: "Layout Fixture", blocks: blocks))
+        try? ctx.save()
+    }
+
     /// One routine, and completed workouts on the days before today, newest first.
     static func seedWorkoutHistory(in ctx: ModelContext) {
         let exercises = (1...exercisesPerWorkout).map { number in

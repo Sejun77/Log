@@ -1455,6 +1455,23 @@ final class KoreanLocalizationTests: XCTestCase {
         }
     }
 
+    /// P5: the exercise menu, its sheets and the unsaved banner.
+    func testSessionExerciseControlsLocalizeToKorean() throws {
+        let ko = try XCTUnwrap(localizationBundle("ko"))
+        for key in [
+            "Exercise Options", "Jump to Exercise", "Reorder Exercises", "Skip Exercise",
+            "Unskip Exercise", "Finish Workout", "Go to Current Round", "Skip", "Unskip", "Skipped",
+            "Superset", "Logged %lld/%lld sets", "Close",
+            "Changes only this workout. A superset moves as one.",
+            "Plan changes not saved", "Exercise list changes not saved",
+            "Plan and exercise list changes not saved",
+        ] {
+            let value = localized(key, in: ko)
+            XCTAssertFalse(value.isEmpty, key)
+            XCTAssertNotEqual(value, key, "\(key) is untranslated")
+        }
+    }
+
     /// The Save Routine Changes sheet's copy, exactly.
     func testSaveRoutineChangesSheetLocalizesToKorean() throws {
         let ko = try XCTUnwrap(localizationBundle("ko"))

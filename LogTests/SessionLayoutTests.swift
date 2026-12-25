@@ -190,6 +190,39 @@ final class SessionLayoutTests: SwiftDataTestHarness {
         XCTAssertEqual(s.names, ["Row", "Curl", "Bench", "Plank", "Squat"])
     }
 
+    /// The Reorder sheet's drags: `onMove` counts rows before removal.
+    func testListMovesMatchTheRowsTheyWereDroppedOn() throws {
+        let s = try start()  // rows: Bench, Row+Curl, Squat, Plank
+        for (from, to, expected) in [
+            (3, 0, ["Plank", "Bench", "Row", "Curl", "Squat"]),
+            (0, 2, ["Row", "Curl", "Bench", "Squat", "Plank"]),
+            (1, 4, ["Bench", "Squat", "Plank", "Row", "Curl"]),
+            (2, 2, s.names), (2, 3, s.names), (9, 0, s.names),
+        ] {
+            var plan = s.plan
+            plan.moveUnits(from: IndexSet(integer: from), to: to)
+            XCTAssertEqual(names(plan), expected, "\(from) to \(to)")
+        }
+    }
+
+    func testReorderingTouchesNoPerformanceData() throws {
+        var s = try start()
+        for (i, name) in ["Bench", "Curl", "Squat"].enumerated() { try log(s, name, index: 0, at: Double(i)) }
+        func sets() throws -> [String] {
+            try persisted(WorkoutItem.self).map { item in
+                "\(item.routineSlotID?.uuidString ?? "") \(item.exercise?.name ?? "") "
+                    + item.setLogs.map { "\($0.indexInExercise) \($0.reps) \($0.weight ?? 0) \($0.timestamp)" }
+                    .joined()
+            }.sorted()
+        }
+        let before = try sets()
+        s.plan.moveUnits(from: IndexSet(integer: 1), to: 4)
+        s.plan.moveUnits(from: IndexSet(integer: 0), to: 2)
+        s.skipped = [s.id("Curl")]
+        try s.layout.persist(in: context)
+        XCTAssertEqual(try sets(), before)
+    }
+
     // MARK: - Navigation
 
     func testSteppingFollowsTheSessionOrderThroughSupersets() throws {
@@ -378,6 +411,148 @@ final class SessionLayoutTests: SwiftDataTestHarness {
         XCTAssertEqual(names(try coldPlan(s)), ["Plank", "Bench", "Squat", "Row", "Curl"])
     }
 
+    // MARK: - Removed from the routine during the workout
+
+    private func removeFromRoutine(_ s: Session, _ name: String) throws {
+        let block = try XCTUnwrap(s.routine.blocks.first { block in
+            block.exercises.contains { $0.exercise?.name == name }
+        })
+        if block.exercises.count == 1 {
+            RoutineBlockBuilder.deleteBlock(block, from: s.routine, in: context)
+        } else {
+            let slot = try XCTUnwrap(block.exercises.first { $0.exercise?.name == name })
+            block.exercises.removeAll { $0 === slot }
+            context.delete(slot)
+        }
+        try context.save()
+    }
+
+    /// The cold-resumed session with its frozen plans restored, as the Active
+    /// Workout screen and the Routine Editor finish both do it.
+    private func resumed(_ s: Session) throws -> (plan: WorkoutPlan, sessions: [UUID: SessionPlan]) {
+        var plan = try coldPlan(s)
+        let json = try ModelContext(container).fetch(FetchDescriptor<AppState>()).first?.sessionPlansJSON
+        var sessions = SessionPrescription.decode(json, validSlotIDs: Set(plan.slotIDs))
+        XCTAssertFalse(SessionPrescription.freezeOrRestore(plan: &plan, sessionPlans: &sessions))
+        return (plan, sessions)
+    }
+
+    func testExercisesRemovedFromTheRoutineStayInTheSession() throws {
+        var s = try start()
+        try log(s, "Squat", index: 0, at: 1)
+        s.sessions[s.id("Plank")]?.sets = 7
+        try SessionPrescription.persist(s.sessions, in: context)
+        s.plan.moveUnit(containing: s.id("Squat"), to: 0)
+        s.current = s.id("Squat")
+        s.skipped = [s.id("Plank")]
+        try s.layout.persist(in: context)
+        try removeFromRoutine(s, "Squat")  // logged
+        try removeFromRoutine(s, "Plank")  // never logged
+
+        let (plan, sessions) = try resumed(s)
+
+        XCTAssertEqual(names(plan), ["Squat", "Bench", "Row", "Curl", "Plank"])
+        XCTAssertEqual(plan.slotIDs, s.plan.slotIDs)
+        XCTAssertEqual(try storedLayout(s)?.currentSlotID, s.id("Squat"))
+        XCTAssertEqual(try storedLayout(s)?.skippedSlotIDs, [s.id("Plank")])
+        for name in ["Squat", "Plank"] {
+            let ex = try XCTUnwrap(plan.blocks.flatMap(\.exercises).first { $0.name == name })
+            XCTAssertEqual(ex.prescriptionSnapshot?.sets, 3, "the frozen plan, not a default")
+            XCTAssertEqual(ex.prescriptionSnapshot?.restSecondsBetweenSets, 90)
+            XCTAssertEqual(ex.templates.count, 3)
+            XCTAssertFalse(ex.isInRoutine)
+        }
+        XCTAssertEqual(
+            SessionPrescription.effective(
+                session: sessions[s.id("Plank")],
+                exercise: try XCTUnwrap(plan.blocks.last?.exercises.first)).sets, 7)
+
+        // Nothing offers to write a plan to a slot the routine no longer has.
+        let requests = routineTemplateRequests(
+            exercises: plan.blocks.flatMap(\.exercises), sessionPlans: sessions)
+        XCTAssertEqual(requests.count, 3)
+
+        // The routine wasn't given them back.
+        XCTAssertEqual(try persisted(Routine.self).first?.blocks.count, 2)
+    }
+
+    func testARemovedSupersetMemberReturnsToItsSuperset() throws {
+        let s = try start()
+        try s.layout.persist(in: context)
+        try removeFromRoutine(s, "Row")
+
+        let plan = try resumed(s).plan
+
+        XCTAssertEqual(names(plan), s.names)
+        XCTAssertEqual(plan.blocks.map(\.isSuperset), [false, true, false, false])
+        XCTAssertEqual(plan.movableUnits.count, 4)
+    }
+
+    func testADeletedRoutineLeavesTheWholeSession() throws {
+        var s = try start()
+        try log(s, "Curl", index: 0, at: 1)
+        s.plan.moveUnit(containing: s.id("Row"), to: 0)
+        try s.layout.persist(in: context)
+        context.delete(s.routine)
+        try context.save()
+
+        let plan = try resumed(s).plan
+
+        XCTAssertEqual(names(plan), ["Row", "Curl", "Bench", "Squat", "Plank"])
+        XCTAssertEqual(plan.blocks.map(\.isSuperset), [true, false, false, false])
+        XCTAssertEqual(plan.routineName, "Full")
+    }
+
+    /// Finish after a relaunch records removed exercises like any other.
+    func testFinishRecordsExercisesRemovedFromTheRoutine() throws {
+        var s = try start()
+        try log(s, "Squat", index: 0, at: 1)
+        s.plan.moveUnit(containing: s.id("Plank"), to: 0)
+        try s.layout.persist(in: context)
+        try removeFromRoutine(s, "Squat")
+        try removeFromRoutine(s, "Curl")
+
+        _ = try WorkoutLifecycleService.endActiveSession(
+            workoutID: s.workout.id, in: context, history: HistoryRevision())
+
+        let groups = try recorded(s)
+        XCTAssertEqual(
+            groups.map { $0.items.map { $0.exerciseNameSnapshot ?? "?" } },
+            [["Plank"], ["Bench"], ["Row", "Curl"], ["Squat"]])
+        XCTAssertEqual(groups.last?.items.first?.status, .partial)
+        XCTAssertEqual(groups.last?.items.first?.setLogs.first?.reps, 8)
+        XCTAssertEqual(groups[2].items.last?.plannedPrescriptionSnapshot?.sets, 2)
+    }
+
+    /// The one case that can't be rebuilt: the exercise itself is gone. The
+    /// rest of the session is unaffected, and logged sets stay in the workout.
+    func testADeletedExerciseIsLeftOutSafely() throws {
+        let s = try start()
+        try log(s, "Squat", index: 0, at: 1)
+        try s.layout.persist(in: context)
+        try removeFromRoutine(s, "Plank")
+        try removeFromRoutine(s, "Squat")
+        for e in try context.fetch(FetchDescriptor<Exercise>()) where ["Plank", "Squat"].contains(e.name) {
+            s.workout.items.filter { $0.exercise === e }.forEach { $0.exercise = nil }
+            context.delete(e)
+        }
+        try context.save()
+
+        XCTAssertEqual(names(try coldPlan(s)), ["Bench", "Row", "Curl"])
+        XCTAssertEqual(s.workout.items.first?.setLogs.count, 1)
+    }
+
+    /// A layout from slice 1 has no block details: order only, as before.
+    func testALayoutWithoutDetailsStillRestoresTheOrder() throws {
+        var s = try start()
+        s.plan.moveUnit(containing: s.id("Plank"), to: 0)
+        var layout = s.layout
+        for i in layout.blocks.indices { layout.blocks[i].details = nil }
+        try layout.persist(in: context)
+        try removeFromRoutine(s, "Squat")
+        XCTAssertEqual(names(try coldPlan(s)), ["Plank", "Bench", "Row", "Curl"])
+    }
+
     // MARK: - Legacy, malformed, obsolete
 
     func testLegacyAndUnreadableLayoutsKeepTheRoutineOrder() throws {
@@ -438,6 +613,34 @@ final class SessionLayoutTests: SwiftDataTestHarness {
         try s.layout.persist(in: context)
         XCTAssertEqual(try storedLayout(s), s.layout)
         XCTAssertEqual(names(try coldPlan(s)).first, "Plank")
+    }
+
+    /// The banner, Retry and Save & Exit follow what is actually unsaved.
+    func testTheSaveStateSaysWhatIsUnsaved() throws {
+        var s = try start()
+        var state = SessionPlanSaveState()
+        s.plan.moveUnit(containing: s.id("Plank"), to: 0)
+
+        s.layout.persist(in: context, state: &state, save: failingSave)
+        XCTAssertTrue(state.isUnsaved)
+        XCTAssertNil(state.failure, "the plans are fine")
+        XCTAssertEqual(state.bannerTitle, "Exercise list changes not saved")
+        XCTAssertEqual(state.saveAndExitBlocker, .saveAndExit)
+
+        s.sessions[s.id("Bench")]?.rir = .nan
+        SessionPrescription.persist(s.sessions, in: context, state: &state)
+        XCTAssertEqual(state.bannerTitle, "Plan and exercise list changes not saved")
+
+        // The layout is stored although the plans still can't be.
+        s.layout.persist(in: context, state: &state)
+        XCTAssertEqual(try storedLayout(s), s.layout)
+        XCTAssertEqual(state.bannerTitle, "Plan changes not saved")
+        XCTAssertEqual(state.saveAndExitBlocker, .sessionPlansNotSaved)
+
+        s.sessions[s.id("Bench")]?.rir = 2
+        SessionPrescription.persist(s.sessions, in: context, state: &state)
+        XCTAssertFalse(state.isUnsaved)
+        XCTAssertNil(state.saveAndExitBlocker)
     }
 
     func testSaveAndExitKeepsTheLayoutAndDiscardClearsIt() throws {

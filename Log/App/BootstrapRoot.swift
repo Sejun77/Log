@@ -128,6 +128,11 @@ struct BootstrapRoot: View {
                     backfillPhase1()
                     backfillPhase3_1()
                 }
+                if UITestFixtures.isSessionLayoutRequested() {
+                    UITestFixtures.seedSessionLayout(in: ctx)
+                    backfillPhase1()
+                    backfillPhase3_1()
+                }
                 #endif
 
                 // Phase 9-A2: hydrate empty/missing SlotPrescription content

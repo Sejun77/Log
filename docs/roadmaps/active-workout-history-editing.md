@@ -1,6 +1,6 @@
 # Log — Active Workout and History Editing Roadmap
 
-**Status:** P0 and P0.1 merged into `main` (merge `57e171f`), P1 merged (merge `c14d786`), 2026-12-24; P2 and P2.1 merged (merge `68a3cb0`), 2026-12-24. P3 merged (merge `57124e9`), 2026-12-24. **Milestone 1 complete.** P4 merged (merge `e442c36`), 2026-12-25. Milestone 2 in progress. P5 on `feature/p5-session-navigation-layout`: slice 1 (layout and navigation foundation) done, not merged; slice 2 (controls) not started.  
+**Status:** P0 and P0.1 merged into `main` (merge `57e171f`), P1 merged (merge `c14d786`), 2026-12-24; P2 and P2.1 merged (merge `68a3cb0`), 2026-12-24. P3 merged (merge `57124e9`), 2026-12-24. **Milestone 1 complete.** P4 merged (merge `e442c36`), 2026-12-25. Milestone 2 in progress. P5 on `feature/p5-session-navigation-layout`: slices 1 (layout and navigation foundation) and 2 (controls) done, not merged.  
 **Last consolidated:** 2026-12-24  
 **Source:** User-approved product decisions and Claude's read-only architecture audit.  
 **Purpose:** Durable source of truth for implementation, independent of chat context.
@@ -162,7 +162,7 @@ Checklist values indicate completion only when implementation and appropriate ve
 | P2 | Merged | P2 `0a6a775`, P2.1 `958f725`; merge `68a3cb0` (pushed) | 2026-12-24: `SessionPrescriptionTests` 15 (new) plus 15 related classes (switch, resume, session plan, alternatives, routine update, lifecycle): 412 tests pass in Debug. With `-O` (whole module): 114 tests pass. Debug and Release Simulator builds succeed. Simulator start/resume check passed (see notes). P2.1: `SessionPrescriptionTests` 23 (8 new); 18 classes, 489 tests pass in Debug; 80 tests pass with `-O`; Debug and Release builds succeed. | See P2 and P2.1 notes below |
 | P3 | Merged | `70207cd`, presentation fix `c93f5e7`; merge `57124e9` (pushed) | 2026-12-24: `WorkoutFinalizerTests` 14 (new) plus 34 related classes (lifecycle, History, summary, grouping, analytics, prefill, CSV, switch, resume, session plans, localization): 782 tests pass in Debug. With `-O` (whole module), 10 classes: 138 pass. Debug and Release Simulator builds succeed. Presentation fix: `HistoryItemStatusLabelTests` 6 (new) with 6 related classes, 183 pass in Debug; 20 pass with `-O`; both builds succeed. | See P3 notes below |
 | P4 | Merged | slice 1 `b85ed4a`, slice 2 `47aae03`; merge `e442c36` (pushed) | 2026-12-25: `SessionPlanEditingTests` 23 (new). Full `LogTests` (2,942 tests, 1 opt-in skip): 0 failures in Debug and with `-O`, run one after the other; `MainThreadStallMonitorTests.test_recordsALongPass`, which failed under parallel load in slice 1, passes in both. `PlanEditorTests` (5 UI tests) pass on disposable Simulators. Debug and Release Simulator builds succeed. | See P4 slice 1 and slice 2 notes below |
-| P5 | Slice 1 done, not merged | `feature/p5-session-navigation-layout` | 2026-12-25: `SessionLayoutTests` 22 (new). Full `LogTests` (2,964 tests, 1 opt-in skip): 0 failures in Debug and with `-O`, run one after the other. The first `-O` run ended before any test ("runner hung before establishing connection"); the re-run passed. Debug and Release Simulator builds succeed. On-screen checks with temporary buttons (removed before commit); the 5 `PlanEditorTests` UI tests pass. | See P5 slice 1 notes below |
+| P5 | Slices 1 and 2 done, not merged | `feature/p5-session-navigation-layout`; slice 1 `a3a5c3d` | 2026-12-25: `SessionLayoutTests` 31 (new). Full `LogTests` (2,974 tests, 1 opt-in skip): 0 failures in Debug and with `-O`, run one after the other. UI tests on disposable Simulators: `SessionLayoutUITests` 4 (new) and `PlanEditorTests` 5 pass. Debug and Release Simulator builds succeed. | See P5 slice 1 and slice 2 notes below |
 | P6 | Not started | — | — | |
 | P7 | Not started | — | — | |
 | P8 | Not started | — | — | |
@@ -394,11 +394,35 @@ Checklist values indicate completion only when implementation and appropriate ve
   - a skipped member not blocking the superset; order, skip and current exercise after a relaunch; unskip;
   - Finish from the first exercise, and History in the session's order.
 - **Tests only:** failed saves, routines edited or deleted mid-session, malformed layouts, the Routine Editor finish.
-- **Slice 2 must:** add the controls, which call `jump`, `moveUnit`, `setSkipped` and `requestFinish` in `ActiveWorkoutView`, and decide whether logging a set on a skipped exercise unskips it. Today it stays skipped until unskipped.
+- **Left for slice 2, now done:** the controls, unskipping when a set is logged, the banner's wording, and exercises removed from the routine.
 - **Remaining:**
-  - The banner says "Plan changes not saved" for a failed layout save too.
-  - An exercise removed from the routine during a workout still disappears from a cold-resumed session. Its logged sets are kept and recorded at Finish, after the others (unchanged behavior).
   - Switching a superset member after unskipping another can remove sets logged ahead of it. The existing confirmation states the count first.
+  - Not installed on a device.
+
+### P5 slice 2 notes: controls, save feedback, removed exercises (2026-12-25)
+
+- **Controls** (`SessionExerciseSheets.swift`): one menu beside the exercise title, on every exercise: Jump to Exercise, Reorder Exercises, Skip / Unskip Exercise, Finish Workout. Nothing adds or removes exercises.
+  - **Jump** lists the session in order with logged counts and "Skipped". Tapping goes there; swiping skips or unskips without going there. A superset also has Go to Current Round.
+  - **Reorder** is its own drag-and-drop sheet with Cancel and Save, working on a copy. A superset is one row.
+  - **Finish Workout** opens the usual confirmation or Save Routine Changes sheet. Next still becomes Finish on the last exercise.
+- **Skip:** the title shows "Skipped". Jumping leaves it skipped. Logging any set (working, timed, warm-up or drop) unskips it, with one extra save only then.
+- **Menu and rest timer:** the screen redraws every second during a rest. In one UI run a tap on the open menu was lost, probably because the menu was rebuilt under it. The menu now updates only when its own values change; 12 of 12 taps registered during a rest afterwards.
+- **Save feedback:** `SessionPlanSaveState` tracks the plans and the layout separately. The banner names what is unsaved (plan, exercise list, or both) and Retry saves exactly that. Unsaved layout changes stop Save & Exit with the existing "Couldn’t Save Workout" alert. "Plan Changes Not Saved" / Exit Anyway stays for plans that can't be encoded, and the layout is stored even then.
+- **Exercises removed from the routine during a workout:**
+  - **Cause:** cold resume rebuilds the session from the routine, so a slot missing there was missing from the session.
+  - **Reach:** the app locks the active routine's editing and deletion, so this isn't normally reachable from the UI.
+  - **Fix:** the layout JSON now also records each block's superset and rest settings and each slot's exercise. `SessionLayout.restoreMissing` rebuilds what is gone, taking a logged or switched exercise from its `WorkoutItem` and the prescription from the frozen session plan. This covers single exercises, superset members and a deleted routine. No SwiftData schema change.
+  - **Routine untouched:** a restored exercise has `isInRoutine == false`, so Save Routine Changes doesn't offer it.
+  - **Limit:** an exercise deleted from the library can't be shown again. Its logged sets stay in the workout.
+- **Seen on screen** (disposable Simulators):
+  - dragging a superset; Cancel; the same exercise, its set and its rest kept after Save, and the order after a relaunch;
+  - skip, unskip, jumping to a skipped exercise, skip surviving a relaunch, logging unskipping it;
+  - skipping a member from the list, Go to Current Round, and the round's rest not waiting for it;
+  - Finish from the first exercise, and the order in History.
+- **Tests only:** the unsaved banner and alerts (a save failure can't be forced in the running app), and restoring removed exercises.
+- **Remaining:**
+  - Sessions stored by slice 1 (never released) have no block details; removed exercises aren't restored for them.
+  - An unsaved change of the current exercise alone also shows the "Exercise list changes" banner.
   - Not installed on a device.
 
 ## 8. Agent handoff rules

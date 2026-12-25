@@ -24,6 +24,47 @@ struct SessionLayout: Codable, Equatable {
     /// order.
     struct Block: Codable, Equatable {
         var slotIDs: [UUID]
+        /// Everything else that makes the block what it was when the session
+        /// started, so it can be rebuilt after the routine lost it. Nil in a
+        /// layout stored before this was recorded.
+        var details: Details?
+
+        struct Details: Codable, Equatable {
+            var isSuperset: Bool
+            var restAfterSeconds: Int?
+            var supersetRoundRestSeconds: Int?
+            var sourceBlockSlotID: UUID?
+            var sourceBlockIsSuperset: Bool?
+            var sourceBlockOrder: Int?
+            /// Each slot's own exercise (before any switch), like `slotIDs`.
+            var exerciseIDs: [UUID]
+        }
+
+        init(slotIDs: [UUID], details: Details? = nil) {
+            self.slotIDs = slotIDs
+            self.details = details
+        }
+
+        init(_ block: PlanBlock) {
+            let source = block.exercises.first
+            self.init(
+                slotIDs: block.exercises.map(\.routineSlotID),
+                details: Details(
+                    isSuperset: block.isSuperset,
+                    restAfterSeconds: block.restAfterSeconds,
+                    supersetRoundRestSeconds: block.supersetRoundRestSeconds,
+                    sourceBlockSlotID: source?.sourceBlockSlotID,
+                    sourceBlockIsSuperset: source?.sourceBlockIsSuperset,
+                    sourceBlockOrder: source?.sourceBlockOrder,
+                    exerciseIDs: block.exercises.map(\.originalExerciseID)))
+        }
+
+        /// Unreadable details cost only the details.
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            slotIDs = try c.decode([UUID].self, forKey: .slotIDs)
+            details = try? c.decode(Details.self, forKey: .details)
+        }
     }
 
     /// The workout this layout belongs to. A layout left behind by another
@@ -35,7 +76,7 @@ struct SessionLayout: Codable, Equatable {
 
     init(workoutID: UUID, plan: WorkoutPlan, currentSlotID: UUID?, skippedSlotIDs: Set<UUID>) {
         self.workoutID = workoutID
-        blocks = plan.blocks.map { Block(slotIDs: $0.exercises.map(\.routineSlotID)) }
+        blocks = plan.blocks.map(Block.init)
         self.currentSlotID = currentSlotID
         self.skippedSlotIDs = skippedSlotIDs.intersection(plan.slotIDs)
     }
@@ -101,7 +142,65 @@ struct SessionLayout: Codable, Equatable {
         try save(ctx)
     }
 
+    /// `persist`, recording the outcome in `state`. Never throws: the unsaved
+    /// banner shows `state`, and a retry persists the layout as it is then.
+    @MainActor
+    func persist(
+        in ctx: ModelContext, state: inout SessionPlanSaveState,
+        save: ModelContextSave.Save = ModelContextSave.live
+    ) {
+        do {
+            try persist(in: ctx, save: save)
+            state.isLayoutUnsaved = false
+        } catch {
+            state.isLayoutUnsaved = true
+            print("[ActiveWorkout] saving the session layout failed: \(error)")
+        }
+    }
+
     // MARK: Applying to a rebuilt plan
+
+    /// Puts back the exercises this layout lists and `plan` has lost, because
+    /// they (or the whole routine) were removed from the routine during the
+    /// session. `exercise` builds one for a slot, or nil when it no longer can
+    /// (the exercise itself was deleted).
+    ///
+    /// Only a block that lost something is rebuilt, as the session had it: its
+    /// remaining members and the restored ones, in the session's order. Call
+    /// `apply` afterwards for the order of the blocks.
+    func restoreMissing(
+        in plan: inout WorkoutPlan, exercise: (_ slotID: UUID, _ exerciseID: UUID) -> PlanExercise?
+    ) {
+        for block in blocks {
+            guard let details = block.details, details.exerciseIDs.count == block.slotIDs.count
+            else { continue }
+            let present = Set(plan.slotIDs)
+            guard !block.slotIDs.allSatisfy(present.contains) else { continue }
+
+            var members: [PlanExercise] = []
+            for (slotID, exerciseID) in zip(block.slotIDs, details.exerciseIDs) {
+                let existing = plan.blocks.lazy.flatMap(\.exercises)
+                    .first { $0.routineSlotID == slotID }
+                guard var member = existing ?? exercise(slotID, exerciseID) else { continue }
+                member.sourceBlockSlotID = details.sourceBlockSlotID
+                member.sourceBlockIsSuperset = details.sourceBlockIsSuperset
+                member.sourceBlockOrder = details.sourceBlockOrder
+                member.sourceExerciseOrderInBlock = members.count
+                members.append(member)
+            }
+            guard !members.isEmpty else { continue }
+            let taken = Set(members.map(\.routineSlotID))
+            for i in plan.blocks.indices {
+                plan.blocks[i].exercises.removeAll { taken.contains($0.routineSlotID) }
+            }
+            plan.blocks.removeAll { $0.exercises.isEmpty }
+            plan.blocks.append(
+                PlanBlock(
+                    isSuperset: details.isSuperset, restAfterSeconds: details.restAfterSeconds,
+                    supersetRoundRestSeconds: details.supersetRoundRestSeconds,
+                    exercises: members))
+        }
+    }
 
     /// Puts `plan` in this layout's order.
     ///
@@ -206,6 +305,16 @@ extension WorkoutPlan {
         guard order != Array(blocks.indices) else { return false }
         blocks = order.map { blocks[$0] }
         return true
+    }
+
+    /// `moveUnit` for a list's `onMove`: `offset` counts the rows before the
+    /// moved one is taken out.
+    mutating func moveUnits(from offsets: IndexSet, to offset: Int) {
+        let units = movableUnits
+        guard let from = offsets.first, let unit = units[safe: from],
+            let slotID = blocks[unit[0]].exercises.first?.routineSlotID
+        else { return }
+        moveUnit(containing: slotID, to: offset > from ? offset - 1 : offset)
     }
 
     /// Whether `slotID` belongs to the block whose last set ends the workout,
