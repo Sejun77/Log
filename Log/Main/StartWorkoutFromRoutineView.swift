@@ -483,6 +483,10 @@ struct PlanExercise: Identifiable {
     var sourceBlockIsSuperset: Bool? = nil
     var sourceBlockOrder: Int? = nil
     var sourceExerciseOrderInBlock: Int? = nil
+
+    /// False when the routine no longer has this slot (P5: removed during the
+    /// workout, or the routine is gone), so nothing offers to save to it.
+    var isInRoutine: Bool = true
 }
 
 struct PlanBlock: Identifiable {

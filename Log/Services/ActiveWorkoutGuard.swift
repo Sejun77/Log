@@ -35,6 +35,11 @@ final class ActiveWorkoutGuard: ObservableObject {
     /// published: nothing renders it.
     var unsavedSessionPlans: [UUID: SessionPlan]?
 
+    /// P5 — the session's latest layout, stored or not, so returning to the
+    /// Active Workout screen never falls back to an older stored one. Its order
+    /// is also `activePlan`'s. Not published: nothing renders it.
+    var sessionLayout: SessionLayout?
+
     // 🔵 Global session timer (in-memory only)
     @Published var sessionStart: Date?
 
@@ -132,6 +137,7 @@ final class ActiveWorkoutGuard: ObservableObject {
         activePlan = nil
         activeWorkoutID = nil
         unsavedSessionPlans = nil
+        sessionLayout = nil
         sessionStart = nil  // 🔵 reset global timer
         inputsCache.removeAll()
         loggedCache.removeAll()

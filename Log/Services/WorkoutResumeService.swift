@@ -15,8 +15,59 @@ enum WorkoutResumeService {
     ///
     /// **Fallback path** – routine is missing or `routineID` is nil: build a
     /// flat single-exercise-per-block plan from `Workout.items`.
+    ///
+    /// Either way the session's own layout (P5), when there is a readable one,
+    /// then puts back exercises the source no longer has and the session's
+    /// order. Their prescriptions come from the frozen session plans, which the
+    /// caller restores for every slot (`SessionPrescription.freezeOrRestore`).
     @MainActor
     static func rebuildPlan(
+        for workout: Workout,
+        in context: ModelContext
+    ) -> WorkoutPlan? {
+        let source = planInSourceOrder(for: workout, in: context)
+        let appState = try? context.fetch(FetchDescriptor<AppState>()).first
+        guard
+            let layout = SessionLayout.decode(
+                appState?.sessionLayoutJSON, workoutID: workout.id)
+        else { return source }
+
+        var plan = source ?? WorkoutPlan(
+            routineID: workout.routineID ?? UUID(),
+            routineName: workout.routineName ?? "Resumed Workout",
+            routineVariantID: workout.routineVariantID, blocks: [])
+        layout.restoreMissing(in: &plan) { slotID, exerciseID in
+            if let item = workout.items.first(where: { $0.routineSlotID == slotID }) {
+                return planExercise(from: item, slotID: slotID, originalExerciseID: exerciseID)
+            }
+            let match = FetchDescriptor<Exercise>(predicate: #Predicate { $0.id == exerciseID })
+            guard let exercise = try? context.fetch(match).first else { return nil }
+            return planExercise(neverLogged: exercise, slotID: slotID)
+        }
+        layout.apply(to: &plan)
+        return plan.blocks.isEmpty ? source : plan
+    }
+
+    /// A slot the routine no longer has and nothing was logged for. Only the
+    /// exercise's own details are filled in; the frozen session plan holds the
+    /// rest.
+    private static func planExercise(neverLogged ex: Exercise, slotID: UUID) -> PlanExercise {
+        PlanExercise(
+            id: ex.id, routineExerciseID: ex.persistentModelID,
+            originalExerciseID: ex.id, currentExerciseID: ex.id,
+            name: ex.name, notes: ex.notes,
+            templates: makeSwapDefaultTemplates(
+                forExerciseID: ex.id, isTimeBased: ex.isTimeBased, setsHint: nil,
+                restBetweenSetsHint: nil, durationMinHint: nil, durationMaxHint: nil),
+            isTimeBased: ex.isTimeBased, routineSlotID: slotID,
+            prescriptionSnapshot: PrescriptionSnapshotPayload(
+                usesDuration: ex.isTimeBased, equipment: ex.equipmentType,
+                setupNotes: ex.setupDefaults),
+            isInRoutine: false)
+    }
+
+    @MainActor
+    private static func planInSourceOrder(
         for workout: Workout,
         in context: ModelContext
     ) -> WorkoutPlan? {
@@ -326,107 +377,13 @@ enum WorkoutResumeService {
         guard !items.isEmpty else { return nil }
 
         let blocks: [PlanBlock] = items.compactMap { item in
-            guard let ex = item.exercise else { return nil }
-
-            // Reconstruct templates from set logs already recorded
-            let templates: [PlanSetTemplate] = item.setLogs
-                .sorted { $0.indexInExercise < $1.indexInExercise }
-                .enumerated()
-                .map { (i, log) in
-                    PlanSetTemplate(
-                        id: "\(ex.id.uuidString)-set\(i)",
-                        kind: log.kind,
-                        targetReps: log.reps,
-                        targetWeight: log.weight.map { Int($0.rounded()) },
-                        restSecondsAfter: log.restSeconds,
-                        durationSeconds: log.durationSeconds
-                    )
-                }
-
-            // If no logs yet, build from the prescription snapshot
-            let finalTemplates: [PlanSetTemplate]
-            if templates.isEmpty, let snap = item.plannedPrescriptionSnapshot {
-                let payload = PrescriptionSnapshotPayload(from: snap)
-                let count = max(1, payload.sets ?? 3)
-                finalTemplates = (0..<count).map { i in
-                    PlanSetTemplate(
-                        id: "\(ex.id.uuidString)-set\(i)",
-                        kind: .working,
-                        targetReps: payload.repMax ?? payload.repMin ?? 8,
-                        targetWeight: nil,
-                        restSecondsAfter: payload.restSecondsBetweenSets,
-                        durationSeconds: payload.usesDuration
-                            ? (payload.durationMaxSeconds ?? payload.durationMinSeconds)
-                            : nil
-                    )
-                }
-            } else if templates.isEmpty {
-                // No logs and no PlannedPrescriptionSnapshot — synthesize
-                // default working rows via the same Phase 9-B2 helper used
-                // by mid-workout swaps. Phase 9-C1 removed the prior read
-                // of `ex.defaultTemplates` here; that field is being
-                // phased out as a runtime source. Accepted losses vs.
-                // pre-9-C1 in this orphan branch: `targetWeight`, the
-                // warmup/dropset row kinds, and per-row rest values that
-                // `Exercise.defaultTemplates` could carry no longer
-                // surface — the orphan plan starts with N uniform
-                // `.working` rows at AppSettings defaults.
-                finalTemplates = makeSwapDefaultTemplates(
-                    forExerciseID: ex.id,
-                    isTimeBased: ex.isTimeBased,
-                    setsHint: nil,
-                    restBetweenSetsHint: nil,
-                    durationMinHint: nil,
-                    durationMaxHint: nil
-                )
-            } else {
-                finalTemplates = templates
+            planExercise(
+                from: item, slotID: item.routineSlotID ?? UUID(), originalExerciseID: nil
+            ).map {
+                PlanBlock(
+                    isSuperset: false, restAfterSeconds: nil,
+                    supersetRoundRestSeconds: nil, exercises: [$0])
             }
-
-            let prescriptionPayload = item.plannedPrescriptionSnapshot
-                .map(PrescriptionSnapshotPayload.init(from:))
-
-            // Decode persisted snapshots (written by populateSnapshotFields at session start).
-            let warmupStepsSnapshot: [WarmupStepSnapshot] =
-                item.warmupStepsSnapshotData
-                    .flatMap { try? JSONDecoder().decode([WarmupStepSnapshot].self, from: $0) }
-                ?? []
-
-            let techniquePlansSnapshot: [TechniquePlanSnapshot] =
-                item.techniquePlansSnapshotData
-                    .flatMap { try? JSONDecoder().decode([TechniquePlanSnapshot].self, from: $0) }
-                ?? []
-
-            return PlanBlock(
-                isSuperset: false,
-                restAfterSeconds: nil,
-                supersetRoundRestSeconds: nil,
-                exercises: [
-                    PlanExercise(
-                        id: ex.id,
-                        routineExerciseID: item.persistentModelID,
-                        originalExerciseID: ex.id,
-                        currentExerciseID: ex.id,
-                        name: ex.name,
-                        notes: ex.notes,
-                        templates: finalTemplates,
-                        isTimeBased: ex.isTimeBased,
-                        routineSlotID: item.routineSlotID ?? UUID(),
-                        templateNotesSnapshot: item.templateNotesSnapshot,
-                        prescriptionSnapshot: prescriptionPayload,
-                        techniquePlansSnapshot: techniquePlansSnapshot,
-                        warmupStepsSnapshot: warmupStepsSnapshot,
-                        // Phase 6.C1 — preserve block snapshot fields when
-                        // resuming from an orphaned WorkoutItem. Legacy
-                        // pre-6.C1 items have nil for all four; the future
-                        // History display path treats nil as "render flat".
-                        sourceBlockSlotID: item.sourceBlockSlotID,
-                        sourceBlockIsSuperset: item.sourceBlockIsSuperset,
-                        sourceBlockOrder: item.sourceBlockOrder,
-                        sourceExerciseOrderInBlock: item.sourceExerciseOrderInBlock
-                    )
-                ]
-            )
         }
 
         guard !blocks.isEmpty else { return nil }
@@ -436,6 +393,109 @@ enum WorkoutResumeService {
             routineName: workout.routineName ?? "Resumed Workout",
             routineVariantID: workout.routineVariantID,
             blocks: blocks
+        )
+    }
+
+    /// One slot rebuilt from what its `WorkoutItem` recorded. Nil when the
+    /// exercise was deleted. `originalExerciseID` is the slot's exercise before
+    /// a switch, when known.
+    private static func planExercise(
+        from item: WorkoutItem, slotID: UUID, originalExerciseID: UUID?
+    ) -> PlanExercise? {
+        guard let ex = item.exercise else { return nil }
+
+        // Reconstruct templates from set logs already recorded
+        let templates: [PlanSetTemplate] = item.setLogs
+            .sorted { $0.indexInExercise < $1.indexInExercise }
+            .enumerated()
+            .map { (i, log) in
+                PlanSetTemplate(
+                    id: "\(ex.id.uuidString)-set\(i)",
+                    kind: log.kind,
+                    targetReps: log.reps,
+                    targetWeight: log.weight.map { Int($0.rounded()) },
+                    restSecondsAfter: log.restSeconds,
+                    durationSeconds: log.durationSeconds
+                )
+            }
+
+        // If no logs yet, build from the prescription snapshot
+        let finalTemplates: [PlanSetTemplate]
+        if templates.isEmpty, let snap = item.plannedPrescriptionSnapshot {
+            let payload = PrescriptionSnapshotPayload(from: snap)
+            let count = max(1, payload.sets ?? 3)
+            finalTemplates = (0..<count).map { i in
+                PlanSetTemplate(
+                    id: "\(ex.id.uuidString)-set\(i)",
+                    kind: .working,
+                    targetReps: payload.repMax ?? payload.repMin ?? 8,
+                    targetWeight: nil,
+                    restSecondsAfter: payload.restSecondsBetweenSets,
+                    durationSeconds: payload.usesDuration
+                        ? (payload.durationMaxSeconds ?? payload.durationMinSeconds)
+                        : nil
+                )
+            }
+        } else if templates.isEmpty {
+            // No logs and no PlannedPrescriptionSnapshot — synthesize
+            // default working rows via the same Phase 9-B2 helper used
+            // by mid-workout swaps. Phase 9-C1 removed the prior read
+            // of `ex.defaultTemplates` here; that field is being
+            // phased out as a runtime source. Accepted losses vs.
+            // pre-9-C1 in this orphan branch: `targetWeight`, the
+            // warmup/dropset row kinds, and per-row rest values that
+            // `Exercise.defaultTemplates` could carry no longer
+            // surface — the orphan plan starts with N uniform
+            // `.working` rows at AppSettings defaults.
+            finalTemplates = makeSwapDefaultTemplates(
+                forExerciseID: ex.id,
+                isTimeBased: ex.isTimeBased,
+                setsHint: nil,
+                restBetweenSetsHint: nil,
+                durationMinHint: nil,
+                durationMaxHint: nil
+            )
+        } else {
+            finalTemplates = templates
+        }
+
+        let prescriptionPayload = item.plannedPrescriptionSnapshot
+            .map(PrescriptionSnapshotPayload.init(from:))
+
+        // Decode persisted snapshots (written by populateSnapshotFields at session start).
+        let warmupStepsSnapshot: [WarmupStepSnapshot] =
+            item.warmupStepsSnapshotData
+                .flatMap { try? JSONDecoder().decode([WarmupStepSnapshot].self, from: $0) }
+            ?? []
+
+        let techniquePlansSnapshot: [TechniquePlanSnapshot] =
+            item.techniquePlansSnapshotData
+                .flatMap { try? JSONDecoder().decode([TechniquePlanSnapshot].self, from: $0) }
+            ?? []
+
+        return PlanExercise(
+            id: originalExerciseID ?? ex.id,
+            routineExerciseID: item.persistentModelID,
+            originalExerciseID: originalExerciseID ?? ex.id,
+            currentExerciseID: ex.id,
+            name: ex.name,
+            notes: ex.notes,
+            templates: finalTemplates,
+            isTimeBased: ex.isTimeBased,
+            routineSlotID: slotID,
+            templateNotesSnapshot: item.templateNotesSnapshot,
+            prescriptionSnapshot: prescriptionPayload,
+            techniquePlansSnapshot: techniquePlansSnapshot,
+            warmupStepsSnapshot: warmupStepsSnapshot,
+            // Phase 6.C1 — preserve block snapshot fields when
+            // resuming from an orphaned WorkoutItem. Legacy
+            // pre-6.C1 items have nil for all four; the future
+            // History display path treats nil as "render flat".
+            sourceBlockSlotID: item.sourceBlockSlotID,
+            sourceBlockIsSuperset: item.sourceBlockIsSuperset,
+            sourceBlockOrder: item.sourceBlockOrder,
+            sourceExerciseOrderInBlock: item.sourceExerciseOrderInBlock,
+            isInRoutine: false
         )
     }
 }

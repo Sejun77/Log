@@ -260,6 +260,7 @@ enum WorkoutLifecycleService {
         appState.activeRestEndsAt = nil
         appState.activeRestSlotID = nil
         appState.sessionPlansJSON = nil
+        appState.sessionLayoutJSON = nil
         appState.activeBlockIndex = nil
         appState.activeExerciseIndex = nil
     }

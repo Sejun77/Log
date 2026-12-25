@@ -48,6 +48,17 @@
         }
       }
     },
+    "Changes only this workout. A superset moves as one." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 운동 세션에만 적용됩니다. 슈퍼세트는 함께 이동합니다."
+          }
+        }
+      }
+    },
     "Check the warm-up weights after switching." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -120,12 +131,56 @@
         }
       }
     },
+    "Exercise Options" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "운동 옵션"
+          }
+        }
+      }
+    },
+    "Exercise list changes not saved" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "운동 목록 변경 사항 저장 안 됨"
+          }
+        }
+      }
+    },
     "Exit Anyway" : {
       "localizations" : {
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "그래도 나가기"
+          }
+        }
+      }
+    },
+    "Jump to Exercise" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "운동으로 이동"
+          }
+        }
+      }
+    },
+    "Go to Current Round" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "현재 라운드로 이동"
           }
         }
       }
@@ -185,6 +240,17 @@
         }
       }
     },
+    "Plan and exercise list changes not saved" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "플랜 및 운동 목록 변경 사항 저장 안 됨"
+          }
+        }
+      }
+    },
     "Plan Changes Not Saved" : {
       "localizations" : {
         "ko" : {
@@ -201,6 +267,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "플랜 변경 사항 저장 안 됨"
+          }
+        }
+      }
+    },
+    "Reorder Exercises" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "운동 순서 변경"
           }
         }
       }
@@ -247,6 +324,28 @@
         }
       }
     },
+    "Skip Exercise" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "운동 건너뛰기"
+          }
+        }
+      }
+    },
+    "Skip" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "건너뛰기"
+          }
+        }
+      }
+    },
     "Skipped" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -285,6 +384,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "기록한 드롭 세트 뒤에 세트를 추가하려면 전체 플랜 편집을 사용하세요."
+          }
+        }
+      }
+    },
+    "Unskip Exercise" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "건너뛰기 취소"
+          }
+        }
+      }
+    },
+    "Unskip" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "건너뛰기 취소"
           }
         }
       }

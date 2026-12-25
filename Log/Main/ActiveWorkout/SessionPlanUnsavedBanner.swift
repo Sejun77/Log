@@ -1,10 +1,11 @@
 import SwiftUI
 
-/// P2.1 — the Active Workout's notice that this workout's plan changes are not
-/// stored yet (`SessionPlanSaveState.isUnsaved`). Deliberately says they would
+/// P2.1 — the Active Workout's notice that this workout's plan or exercise list
+/// changes are not stored yet (`SessionPlanSaveState.isUnsaved`). Deliberately says they would
 /// be lost if the app closes: nothing claims they survive termination until a
 /// persist succeeds, which removes the banner.
 struct SessionPlanUnsavedBanner: View {
+    let title: String
     let onRetry: () -> Void
 
     var body: some View {
@@ -13,7 +14,7 @@ struct SessionPlanUnsavedBanner: View {
                 .foregroundStyle(.orange)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Plan changes not saved")
+                Text(verbatim: title)
                     .font(.subheadline.weight(.semibold))
                 Text("They’ll be lost if the app closes.")
                     .font(.caption)
