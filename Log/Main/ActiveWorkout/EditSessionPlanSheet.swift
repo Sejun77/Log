@@ -41,6 +41,9 @@ struct EditSessionPlanSheet: View {
     /// back to a strength exercise still has its targets. Defaults to false,
     /// so every existing construction site is unaffected.
     var isCardio: Bool = false
+    /// P4 — the set counts that keep every logged set and logged drop in the
+    /// plan (`SessionPrescription.allowedSetCounts`).
+    var allowedSetCounts: ClosedRange<Int> = 0...20
     @Environment(\.dismiss) private var dismiss
 
     /// Cardio Slice 8 patch: observable, so a Settings change re-renders this
@@ -94,7 +97,12 @@ struct EditSessionPlanSheet: View {
                 }
 
                 Section("Sets & Rest") {
-                    intStepperRow("Sets", keyPath: \.sets, range: 0...20)
+                    intStepperRow("Sets", keyPath: \.sets, range: allowedSetCounts)
+                    if allowedSetCounts.lowerBound > 0 {
+                        Text("Sets you’ve logged stay in the plan. Undo a logged set to remove it.")
+                            .font(.dsCaption)
+                            .foregroundStyle(.secondary)
+                    }
                     restRow("Rest between sets", keyPath: \.restSecondsBetweenSets)
                     restRow("Rest after exercise", keyPath: \.restSecondsAfterExercise)
                 }
@@ -270,10 +278,15 @@ struct EditSessionPlanSheet: View {
         return Stepper(
             "\(title): \(valStr)",
             value: Binding(
-                get: { plan[keyPath: keyPath] ?? 0 },
-                set: { plan[keyPath: keyPath] = $0 == 0 ? nil : $0 }
+                get: { current },
+                set: {
+                    let value = min(max($0, range.lowerBound), range.upperBound)
+                    plan[keyPath: keyPath] = value == 0 ? nil : value
+                }
             ),
-            in: range,
+            // Widened to hold the current value: an unset or older count may
+            // lie outside `range`, and steps back into it.
+            in: min(current, range.lowerBound)...max(current, range.upperBound),
             step: step
         )
     }

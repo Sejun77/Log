@@ -64,6 +64,17 @@
         }
       }
     },
+    "Keeping the current plan won’t carry over: %@." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "현재 플랜을 유지해도 다음 항목은 이어지지 않습니다: %@."
+          }
+        }
+      }
+    },
     "Partially Completed" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -111,6 +122,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "루틴이 업데이트되지 않았습니다"
+          }
+        }
+      }
+    },
+    "Sets you’ve logged stay in the plan. Undo a logged set to remove it." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기록한 세트는 플랜에 유지됩니다. 세트를 줄이려면 먼저 기록을 취소하세요."
           }
         }
       }

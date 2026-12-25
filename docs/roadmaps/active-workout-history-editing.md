@@ -1,6 +1,6 @@
 # Log — Active Workout and History Editing Roadmap
 
-**Status:** P0 and P0.1 merged into `main` (merge `57e171f`), P1 merged (merge `c14d786`), 2026-12-24; P2 and P2.1 merged (merge `68a3cb0`), 2026-12-24. P3 merged (merge `57124e9`), 2026-12-24. **Milestone 1 complete.** P4 not started (branch `feature/p4-active-prescription-editor`).  
+**Status:** P0 and P0.1 merged into `main` (merge `57e171f`), P1 merged (merge `c14d786`), 2026-12-24; P2 and P2.1 merged (merge `68a3cb0`), 2026-12-24. P3 merged (merge `57124e9`), 2026-12-24. **Milestone 1 complete.** P4 in progress on `feature/p4-active-prescription-editor`: slice 1 (engine) done, not merged; slice 2 (editor UI) not started.  
 **Last consolidated:** 2026-12-24  
 **Source:** User-approved product decisions and Claude's read-only architecture audit.  
 **Purpose:** Durable source of truth for implementation, independent of chat context.
@@ -161,7 +161,7 @@ Checklist values indicate completion only when implementation and appropriate ve
 | P1 | Done, merged | `e34cce4` (+ report `3efc717`), merged in `c14d786` | 2026-12-24: `HistorySchemaCompatibilityTests` 10 (new) pass in Debug; with the Swift optimizer (`-O`, whole module) `HistorySchemaCompatibilityTests`, `WorkoutItemGroupingTests`, `WorkoutResumeServiceTests`, `WorkoutSummaryTests` and the rehearsal: 55 pass. Migration rehearsal on disposable copies of backup `LogContainer_2026_12_24_1009`: identical before/after. Debug and Release Simulator builds succeed. | See P1 notes below |
 | P2 | Merged | P2 `0a6a775`, P2.1 `958f725`; merge `68a3cb0` (pushed) | 2026-12-24: `SessionPrescriptionTests` 15 (new) plus 15 related classes (switch, resume, session plan, alternatives, routine update, lifecycle): 412 tests pass in Debug. With `-O` (whole module): 114 tests pass. Debug and Release Simulator builds succeed. Simulator start/resume check passed (see notes). P2.1: `SessionPrescriptionTests` 23 (8 new); 18 classes, 489 tests pass in Debug; 80 tests pass with `-O`; Debug and Release builds succeed. | See P2 and P2.1 notes below |
 | P3 | Merged | `70207cd`, presentation fix `c93f5e7`; merge `57124e9` (pushed) | 2026-12-24: `WorkoutFinalizerTests` 14 (new) plus 34 related classes (lifecycle, History, summary, grouping, analytics, prefill, CSV, switch, resume, session plans, localization): 782 tests pass in Debug. With `-O` (whole module), 10 classes: 138 pass. Debug and Release Simulator builds succeed. Presentation fix: `HistoryItemStatusLabelTests` 6 (new) with 6 related classes, 183 pass in Debug; 20 pass with `-O`; both builds succeed. | See P3 notes below |
-| P4 | Not started | — | — | |
+| P4 | Slice 1 of 2 done, not merged | `feature/p4-active-prescription-editor` | 2026-12-25: `SessionPlanEditingTests` 18 (new). Full `LogTests` (2,937 tests, 1 opt-in skip): all pass with `-O`; in Debug all pass except the timing-based `MainThreadStallMonitorTests.test_recordsALongPass`, which failed under parallel load and passes when run alone. Debug and Release Simulator builds succeed. | See P4 slice 1 notes below |
 | P5 | Not started | — | — | |
 | P6 | Not started | — | — | |
 | P7 | Not started | — | — | |
@@ -331,6 +331,25 @@ Checklist values indicate completion only when implementation and appropriate ve
   - **Edit Plan open:** a Routine Editor finish while the Active Workout screen still has an open, unsaved Edit Plan sheet isn't reachable in the current navigation: the screen must be left first, and Save & Exit commits or blocks.
   - **P5:** must keep `sessionOrder` complete when reordering, and P7 owns the unfinished-exercise confirmation.
   - **Device:** device-level verification awaits an approved install.
+
+### P4 slice 1 notes: edited plan, no editor UI (2026-12-25)
+
+- **Layers** (`Log/Services/SessionPlanEditing.swift`): base (`SessionPlan.basePlan`, never written by an edit) → full editor's plan (new optional `SessionPlan.editedPlan`) → quick edits. `SessionPrescription.effective` is still the only calculation. A full commit also sets the quick fields to the committed values, so a quick field wins afterwards only if it was changed after that commit. A plan equal to the base clears `editedPlan`. Stored in `AppState.sessionPlansJSON`; no SwiftData schema change. Older JSON decodes, and an unreadable edited plan costs only itself.
+- **Live screen:** warm-up rows, technique chips, drop sets, effort labels, the cardio checklist, set count, targets and rest now read the effective plan.
+- **Validation** (`SessionPrescription.commitEdit`): refuses, changing nothing, when
+  - working sets would fall below the highest logged set number (not the count);
+  - a logged warm-up step is removed, moved or changed (logs know only its position, so the whole step is locked);
+  - logged drops lose their drop set, including a "last set" drop set that would move when sets are added.
+  - The current Edit Plan sheet's set stepper follows the same limits (`allowedSetCounts`).
+- **Keep:** the effective plan (warm-ups, techniques, effort progression, custom targets) becomes the new base. What can't carry over is listed in the Keep / Reset dialog before the user chooses, computed by running the real switch on a copy. The plan note still never carries over; it is now listed.
+- **Reset:** the app defaults for the new exercise's tracking type; the editor is never opened automatically.
+- **Save Routine Changes:** same fields as before. An effort change to, from or within a progression or custom targets is not offered, because only its single RIR/RPE half could be written.
+- **Related fixes:**
+  - a rest cleared to None in Edit Plan is now really none (the starting rest used to come back);
+  - a quick RIR/RPE set over a stored "none" mode is recorded in History as a single target;
+  - editing a plan no longer rewrites a logged row's displayed reps or duration when they equalled the old target.
+- **Slice 2 must:** seed the scratch editor with `effective`, commit through `commitEdit` and show its violations, then run the existing Edit Plan dismissal steps (inputs, cardio drafts, persist) plus the cardio checklist reconcile. Consider the fixed-weight warm-up warning after Keep.
+- **Not verified on screen:** the dialog text, the set-stepper limit and its caption.
 
 ## 8. Agent handoff rules
 

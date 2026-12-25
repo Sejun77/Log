@@ -766,11 +766,6 @@ enum PendingSwapPlan: Equatable {
     case resetPlan
     case useAlternative(SlotAlternative)
 
-    /// True only for the explicit "start over" choice, which is the one
-    /// that may auto-open the Edit Plan sheet. A prepared alternative
-    /// arrives with a full plan, so it never should.
-    var isReset: Bool { self == .resetPlan }
-
     var adapterChoice: ExerciseSwitchPlanAdapter.Choice {
         switch self {
         case .keepCurrentPlan: return .keepCurrentPlan
@@ -835,15 +830,21 @@ func sessionPlanAfterSwitch(
 ///    Set onto a bodyweight movement, a rep-count technique onto a duration
 ///    target).
 ///
-/// - Parameters: the switched-in exercise's equipment, setup notes and
-///   whether it is duration-based.
+/// - Parameters: the slot's session plan before the switch, whose edits are
+///   laid onto the snapshots first so Keep carries the plan as edited (P4), and
+///   the switched-in exercise's equipment, setup notes and whether it is
+///   duration-based.
 func applySwitchSnapshots(
     to exercise: inout PlanExercise,
     outcome: ExerciseSwitchPlanAdapter.Outcome,
+    previousSession: SessionPlan? = nil,
     equipment: String?,
     setupNotes: String?,
     usesDuration: Bool
 ) {
+    if previousSession != nil {
+        exercise = SessionPrescription.effectiveExercise(exercise, session: previousSession)
+    }
     exercise.prescriptionSnapshot = ExerciseSwitchPlanAdapter.adaptedSnapshot(
         from: outcome,
         base: exercise.prescriptionSnapshot,
@@ -926,10 +927,11 @@ func routineTemplateRequests(
     sessionPlans: [UUID: SessionPlan]
 ) -> [RoutineTemplateUpdate.SlotRequest] {
     exercises.map { exercise in
-        RoutineTemplateUpdate.SlotRequest(
+        let session = SessionPrescription.routineOffer(
+            sessionPlans[exercise.routineSlotID], for: exercise)
+        return RoutineTemplateUpdate.SlotRequest(
             planExercise: exercise,
-            sessionPlan: sessionPlans[exercise.routineSlotID],
-            hasPlanEdits: sessionPlanHasEdits(
-                sessionPlans[exercise.routineSlotID], for: exercise))
+            sessionPlan: session,
+            hasPlanEdits: sessionPlanHasEdits(session, for: exercise))
     }
 }

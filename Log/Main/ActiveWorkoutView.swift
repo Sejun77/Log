@@ -298,9 +298,8 @@ struct ActiveWorkoutView: View {
     ) -> CardioSegmentPlan? {
         let slotID = exercise.routineSlotID
         guard cardioSlotIDs.contains(slotID) else { return nil }
-        return SessionPlanResolver.plannedCardioSegments(
-            sessionPlan: sessionPlans[slotID],
-            snapshot: exercise.prescriptionSnapshot)
+        return SessionPrescription.cardioSegments(
+            session: sessionPlans[slotID], exercise: exercise)
     }
 
     /// Per-workout store for the checklist ticks. Nil until the workout exists,
@@ -552,7 +551,7 @@ struct ActiveWorkoutView: View {
         let displayUnit = distanceUnit
         let target = SessionPlanResolver.plannedTargetDistance(
             sessionPlan: sessionPlans[slotID],
-            snapshot: ex.prescriptionSnapshot,
+            snapshot: fallbackSnapshot(for: ex),
             displayUnit: displayUnit)
         let prefillMap = cardioPrefillBySlotID[slotID] ?? [:]
 
@@ -1189,9 +1188,8 @@ struct ActiveWorkoutView: View {
         // and, for a slot switched out of cardio, invisible entirely, since its
         // adapted snapshot carries no effort at all.
         let fields = WorkoutEffortTargetResolver.effectiveFields(
-            snapshot: exercise.prescriptionSnapshot.map {
-                WorkoutEffortTargetResolver.Fields(payload: $0)
-            },
+            snapshot: SessionPrescription.effortBase(
+                session: sessionPlans[exercise.routineSlotID], exercise: exercise),
             sessionRIR: sessionPlans[exercise.routineSlotID]?.rir,
             sessionRPE: sessionPlans[exercise.routineSlotID]?.rpe)
         return WorkoutEffortTargetResolver.perRowLabels(
@@ -1397,7 +1395,7 @@ struct ActiveWorkoutView: View {
         let exerciseID = exercise.id
         let logIndex = -(step.order + 1)
         let isLogged = loggedByExercise[slotID, default: []].contains(logIndex)
-        let restSec = step.restSecondsAfter ?? exercise.prescriptionSnapshot?.restSecondsBetweenSets
+        let restSec = step.restSecondsAfter ?? plannedRestBetweenSets(for: exercise)
 
         HStack(spacing: 12) {
             Text("W\(step.order + 1)")
@@ -1910,6 +1908,30 @@ struct ActiveWorkoutView: View {
         }
     }
 
+    private func editPlanSheet(for exercise: PlanExercise) -> some View {
+        EditSessionPlanSheet(
+            plan: sessionPlanBinding(
+                for: exercise.routineSlotID),
+            notes: editPlanNotes,
+            onCommitNotes: {
+                commitEditPlanNotes(
+                    slotID: exercise.routineSlotID)
+            },
+            snapshotEffort: SessionPrescription.effortBase(
+                session: sessionPlans[exercise.routineSlotID],
+                exercise: exercise),
+            // Read the slot's cardio-ness directly rather than
+            // inferring it from effort applicability: the sheet now
+            // uses this to decide the *target distance* row too,
+            // and those two questions only happen to coincide.
+            isCardio: cardioSlotIDs.contains(
+                exercise.routineSlotID),
+            allowedSetCounts: SessionPrescription.allowedSetCounts(
+                session: sessionPlans[exercise.routineSlotID],
+                exercise: exercise,
+                logged: loggedSlotSets(exercise.routineSlotID)))
+    }
+
     private func sessionPlanBinding(for slotID: UUID)
         -> Binding<SessionPlan>
     {
@@ -1940,9 +1962,8 @@ struct ActiveWorkoutView: View {
         // otherwise — including when the snapshot had no effort at all, which
         // is the case that previously returned nil forever.
         let fields = WorkoutEffortTargetResolver.effectiveFields(
-            snapshot: exercise.prescriptionSnapshot.map {
-                WorkoutEffortTargetResolver.Fields(payload: $0)
-            },
+            snapshot: SessionPrescription.effortBase(
+                session: sessionPlans[exercise.routineSlotID], exercise: exercise),
             sessionRIR: sp.rir,
             sessionRPE: sp.rpe)
         return WorkoutEffortTargetResolver.summary(
@@ -2141,7 +2162,7 @@ struct ActiveWorkoutView: View {
     ) -> Int {
         SessionPlanResolver.plannedRepTarget(
             sessionPlan: sessionPlans[exercise.routineSlotID],
-            snapshot: exercise.prescriptionSnapshot,
+            snapshot: fallbackSnapshot(for: exercise),
             template: template
         )
     }
@@ -2152,7 +2173,7 @@ struct ActiveWorkoutView: View {
     ) -> Int? {
         SessionPlanResolver.plannedDurationTarget(
             sessionPlan: sessionPlans[exercise.routineSlotID],
-            snapshot: exercise.prescriptionSnapshot,
+            snapshot: fallbackSnapshot(for: exercise),
             template: template
         )
     }
@@ -2160,10 +2181,8 @@ struct ActiveWorkoutView: View {
     private func plannedRestBetweenSets(
         for exercise: PlanExercise
     ) -> Int? {
-        SessionPlanResolver.plannedRestBetweenSets(
-            sessionPlan: sessionPlans[exercise.routineSlotID],
-            snapshot: exercise.prescriptionSnapshot
-        )
+        SessionPrescription.restBetweenSets(
+            session: sessionPlans[exercise.routineSlotID], exercise: exercise)
     }
 
     private func plannedRestAfterExercise(
@@ -2171,7 +2190,7 @@ struct ActiveWorkoutView: View {
     ) -> Int? {
         SessionPlanResolver.plannedRestAfterExercise(
             sessionPlan: sessionPlans[exercise.routineSlotID],
-            snapshot: exercise.prescriptionSnapshot
+            snapshot: fallbackSnapshot(for: exercise)
         )
     }
 
@@ -2181,9 +2200,24 @@ struct ActiveWorkoutView: View {
     ) -> Int {
         SessionPlanResolver.effectiveSetCount(
             sessionPlan: sessionPlans[ex.routineSlotID],
-            snapshot: ex.prescriptionSnapshot,
+            snapshot: fallbackSnapshot(for: ex),
             resolvedTemplates: resolvedTemplates
         )
+    }
+
+    /// See `SessionPrescription.fallbackSnapshot`.
+    private func fallbackSnapshot(
+        for exercise: PlanExercise
+    ) -> PrescriptionSnapshotPayload? {
+        SessionPrescription.fallbackSnapshot(
+            session: sessionPlans[exercise.routineSlotID], exercise: exercise)
+    }
+
+    /// What a plan edit on this slot must not disturb (P4).
+    private func loggedSlotSets(_ slotID: UUID) -> LoggedSlotSets {
+        LoggedSlotSets(
+            rows: loggedByExercise[slotID, default: []],
+            drops: dropsLoggedByExercise[slotID, default: [:]])
     }
 
     /// Snapshot current planned targets per set so we can detect user edits.
@@ -2222,7 +2256,10 @@ struct ActiveWorkoutView: View {
         if inputsByExerciseID[cacheKey] == nil {
             inputsByExerciseID[cacheKey] = [:]
         }
-        for i in 0..<count {
+        let logged = loggedByExercise[slotKey, default: []]
+        // A logged row shows what was performed, even where that happens to
+        // equal the old target.
+        for i in 0..<count where !logged.contains(i) {
             let tpl =
                 exercise.templates[safe: i]
                 ?? defaultTemplate(for: exercise, at: i)
@@ -2302,9 +2339,11 @@ struct ActiveWorkoutView: View {
                     // Directly above Sets, because that is the order the work happens in.
                     // Renders nothing when the slot has no warm-up snapshot, so a slot
                     // without one puts Sets straight under Equipment & Setup.
-                    if !exercise.warmupStepsSnapshot.isEmpty {
+                    let warmupSteps = SessionPrescription.warmupSteps(
+                        session: sessionPlans[exercise.routineSlotID], exercise: exercise)
+                    if !warmupSteps.isEmpty {
                         Section {
-                            ForEach(exercise.warmupStepsSnapshot, id: \.order) { step in
+                            ForEach(warmupSteps, id: \.order) { step in
                                 buildWarmupRow(block: block, exercise: exercise, step: step)
                             }
                         } header: {
@@ -2998,6 +3037,8 @@ struct ActiveWorkoutView: View {
                 Button("Cancel", role: .cancel) {
                     cancelPendingSwap()
                 }
+            } message: {
+                pendingKeepMessageText
             }
             // Second stage: only presented when the switch would destroy logged
             // work. Both plan choices route through it, and Cancel returns the
@@ -3051,23 +3092,7 @@ struct ActiveWorkoutView: View {
                 }
             ) {
                 if let exercise = currentExercise {
-                    EditSessionPlanSheet(
-                        plan: sessionPlanBinding(
-                            for: exercise.routineSlotID),
-                        notes: editPlanNotes,
-                        onCommitNotes: {
-                            commitEditPlanNotes(
-                                slotID: exercise.routineSlotID)
-                        },
-                        snapshotEffort: exercise.prescriptionSnapshot.map {
-                            WorkoutEffortTargetResolver.Fields(payload: $0)
-                        },
-                        // Read the slot's cardio-ness directly rather than
-                        // inferring it from effort applicability: the sheet now
-                        // uses this to decide the *target distance* row too,
-                        // and those two questions only happen to coincide.
-                        isCardio: cardioSlotIDs.contains(
-                            exercise.routineSlotID))
+                    editPlanSheet(for: exercise)
                 }
             }
             .sheet(
@@ -3389,6 +3414,30 @@ struct ActiveWorkoutView: View {
         pendingSwapImpact = nil
     }
 
+    private func slotTrackingMode(_ exercise: PlanExercise) -> TrackingMode {
+        cardioSlotIDs.contains(exercise.routineSlotID)
+            ? .cardio : (exercise.isTimeBased ? .timedHold : .strength)
+    }
+
+    /// What the pending switch's Keep choice would remove, said before the
+    /// user chooses (P4). Nil when nothing is pending or nothing is lost.
+    private var pendingKeepMessage: String? {
+        guard showSwapPlanChoice, let index = exerciseToSwapIndex,
+            let exercise = currentBlock?.exercises[safe: index],
+            let newExercise = pendingSwapNewExercise
+        else { return nil }
+        return SessionPrescription.keepMessage(
+            for: SessionPrescription.partsLostByKeeping(
+                exercise: exercise, session: sessionPlans[exercise.routineSlotID],
+                oldMode: slotTrackingMode(exercise), newMode: newExercise.trackingMode,
+                newEquipment: newExercise.equipmentType))
+    }
+
+    @ViewBuilder
+    private var pendingKeepMessageText: some View {
+        if let message = pendingKeepMessage { Text(message) }
+    }
+
     /// Execute the deferred swap after the user chose keep/reset plan.
     private func performPendingSwap(_ pendingPlan: PendingSwapPlan) {
         guard let idx = exerciseToSwapIndex,
@@ -3420,10 +3469,7 @@ struct ActiveWorkoutView: View {
         // cleared on exactly the switches where the new exercise has no field
         // for it. The old mode comes from `cardioSlotIDs`, the same cached
         // truth that decides whether the row shows the Details section.
-        let oldMode: TrackingMode =
-            cardioSlotIDs.contains(slotID)
-            ? .cardio
-            : (planEx.isTimeBased ? .timedHold : .strength)
+        let oldMode = slotTrackingMode(planEx)
         let newMode = newEx.trackingMode
 
         // Structured Cardio Slice 12D note — why **Reset** always drops the
@@ -3465,17 +3511,6 @@ struct ActiveWorkoutView: View {
         // stop it before it fires a notification for an exercise the slot no
         // longer holds.
         cancelStaleRestAfterExerciseSwitch()
-
-        // A) After reset+swap, if the new exercise has no templates and the
-        //    (now-empty) session plan has no sets, auto-open the Edit Plan
-        //    sheet so the user can immediately set sets/reps/rest.
-        if pendingPlan.isReset, let swapped = currentExercise {
-            let sc = effectiveSetCount(
-                for: swapped, resolvedTemplates: swapped.templates)
-            if sc <= 1 && swapped.templates.isEmpty {
-                showEditPlanSheet = true
-            }
-        }
 
         pendingSwapNewExercise = nil
         exerciseToSwapIndex = nil
@@ -3557,9 +3592,10 @@ struct ActiveWorkoutView: View {
         // alternative's id, or nil for a generic switch — so Update Routine
         // knows whether to promote with the prepared plan. See
         // `sessionPlanAfterSwitch`.
+        let previous = sessionPlans[slotID]
         sessionPlans[slotID] = sessionPlanAfterSwitch(
             adapted: outcome.sessionPlan,
-            previous: sessionPlans[slotID],
+            previous: previous,
             appliedAlternativeID: appliedAlternativeID)
 
         // Phase 6.C1 follow-up — slot identity is `routineSlotID`, not
@@ -3569,6 +3605,7 @@ struct ActiveWorkoutView: View {
             applySwitchSnapshots(
                 to: &plan.blocks[bi].exercises[ei],
                 outcome: outcome,
+                previousSession: previous,
                 equipment: newExercise.equipmentType,
                 setupNotes: newExercise.setupDefaults,
                 usesDuration: newExercise.isTimeBased)
@@ -4203,7 +4240,8 @@ struct ActiveWorkoutView: View {
         for exercise: PlanExercise
     ) -> [TechniquePlanSnapshot] {
         compatibleTechniques(
-            exercise.techniquePlansSnapshot,
+            SessionPrescription.techniques(
+                session: sessionPlans[exercise.routineSlotID], exercise: exercise),
             isBodyweight: isBodyweightEquipment(
                 resolvedActiveEquipment(for: exercise)),
             usesDuration: exercise.isTimeBased
@@ -4220,23 +4258,9 @@ struct ActiveWorkoutView: View {
     ) -> [TechniquePlanSnapshot] {
         let templates = exercise.templates
         let setCount = effectiveSetCount(for: exercise, resolvedTemplates: templates)
-        let lastWorkingIdx = (0..<setCount).last {
-            (templates[safe: $0]?.kind ?? .working) == .working
-        } ?? (setCount - 1)
-
-        return compatibleTechniqueSnapshots(for: exercise).filter { snap in
-            let indices = snap.appliesToSetIndices
-            if !indices.isEmpty {
-                return indices.contains(setIndex)
-            }
-            switch snap.appliesTo {
-            case .lastWorkingSet:
-                return setIndex == lastWorkingIdx
-            case .allWorkingSets:
-                return (templates[safe: setIndex]?.kind ?? .working) == .working
-            case .setNumber(let n):
-                return setIndex == (n - 1)
-            }
+        return compatibleTechniqueSnapshots(for: exercise).filter {
+            TechniqueTargeting.applies(
+                $0, to: setIndex, setCount: setCount, templates: templates)
         }
     }
 
@@ -4295,28 +4319,10 @@ struct ActiveWorkoutView: View {
         guard dropsetSupportedActive(for: exercise) else { return nil }
         let templates = exercise.templates
         let setCount = effectiveSetCount(for: exercise, resolvedTemplates: templates)
-        // Last index whose template kind is .working (fallback: last index)
-        let lastWorkingIdx = (0..<setCount).last {
-            (templates[safe: $0]?.kind ?? .working) == .working
-        } ?? (setCount - 1)
-
-        return exercise.techniquePlansSnapshot.first { snap in
-            guard snap.type == .dropset else { return false }
-            // New path: explicit indices take precedence.
-            let indices = snap.appliesToSetIndices
-            if !indices.isEmpty {
-                return indices.contains(setIndex)
-            }
-            // Old path: appliesTo enum fallback.
-            switch snap.appliesTo {
-            case .lastWorkingSet:
-                return setIndex == lastWorkingIdx
-            case .allWorkingSets:
-                return (templates[safe: setIndex]?.kind ?? .working) == .working
-            case .setNumber(let n):
-                return setIndex == (n - 1)
-            }
-        }
+        return TechniqueTargeting.dropset(
+            in: SessionPrescription.techniques(
+                session: sessionPlans[exercise.routineSlotID], exercise: exercise),
+            for: setIndex, setCount: setCount, templates: templates)
     }
 
     /// Computes and rounds the suggested weight for a new drop.

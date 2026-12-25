@@ -53,26 +53,13 @@ enum WorkoutFinalizer {
     // MARK: Final prescription
 
     /// The slot as History should record it: its snapshots rewritten with the
-    /// effective prescription (base plus quick edits). Equipment and setup
+    /// effective prescription (full and quick edits over the base). Equipment and setup
     /// notes are kept (definition-level; the snapshot writer resolves them for
     /// a switched exercise).
     static func finalPlanExercise(
         _ exercise: PlanExercise, session: SessionPlan?
     ) -> PlanExercise {
-        let base = SlotPlanBundle.switchTimePlan(of: exercise)
-        let effective = SessionPrescription.effective(session: session, exercise: exercise)
-        // A slot without a prescription gets one only if the session gave it
-        // prescription values; a notes-only edit doesn't invent an empty one.
-        var withoutNotes = effective
-        withoutNotes.slotNotes = base.slotNotes
-        let needsSnapshot = exercise.prescriptionSnapshot != nil || withoutNotes != base
-        var final = exercise
-        SessionPrescription.restore(
-            SessionBasePlan(
-                prescription: effective, hasPrescriptionSnapshot: needsSnapshot,
-                templates: nil),
-            into: &final)
-        return final
+        SessionPrescription.effectiveExercise(exercise, session: session)
     }
 
     // MARK: Finalize
@@ -117,9 +104,7 @@ enum WorkoutFinalizer {
                 item, from: final,
                 liveSwappedExercise: swapped ? liveExercise : nil, in: ctx)
 
-            let prescribed = SessionPlanResolver.effectiveSetCount(
-                sessionPlan: session, snapshot: slot.prescriptionSnapshot,
-                resolvedTemplates: slot.templates)
+            let prescribed = SessionPrescription.workingSetCount(session: session, exercise: slot)
             item.statusRaw = status(of: item.setLogs, prescribedWorkingSets: prescribed).rawValue
             ordered.append(item)
         }

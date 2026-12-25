@@ -181,14 +181,57 @@ enum SessionPrescription {
     // MARK: Effective prescription
 
     /// The slot's complete effective prescription: the quick edits laid over
-    /// the base by the same rule Save Routine Changes uses.
+    /// the full editor's plan, or over the base when there is none (P4; see
+    /// `SessionPlanEditing.swift`), by the same rule Save Routine Changes uses.
     static func effective(
         session: SessionPlan?, exercise: PlanExercise
     ) -> AlternativePrescriptionPayload {
+        guard let session else { return SlotPlanBundle.switchTimePlan(of: exercise) }
+        let edited = session.editedPlan?.prescription
+        let base = edited ?? SlotPlanBundle.switchTimePlan(of: exercise)
+        let baseline = edited.map(quickFields(of:)) ?? SlotPlanBundle.sessionBaseline(of: exercise)
+        var result = SlotPlanBundle.overlaying(session, over: baseline, onto: base)
+
+        // A quick RIR/RPE change over a slot whose stored mode says "none" is a
+        // single target, as the live rows show it; without this History would
+        // record the value under a mode that hides it.
+        if session.rir != baseline.rir || session.rpe != baseline.rpe {
+            let fields = WorkoutEffortTargetResolver.effectiveFields(
+                snapshot: effortFields(of: base), sessionRIR: session.rir, sessionRPE: session.rpe)
+            switch WorkoutEffortTargetResolver.effortMode(for: fields) {
+            case .progression, .custom: break
+            case .single, .none:
+                result.effortModeRaw = fields.effortModeRaw
+                result.rirStart = nil
+                result.rirEnd = nil
+                result.rpeStart = nil
+                result.rpeEnd = nil
+                result.customRIRTargets = nil
+                result.customRPETargets = nil
+            }
+        }
+        return result
+    }
+
+    /// `exercise` with its snapshots rewritten to the effective prescription.
+    /// Templates, equipment and setup notes are kept.
+    static func effectiveExercise(
+        _ exercise: PlanExercise, session: SessionPlan?
+    ) -> PlanExercise {
         let base = SlotPlanBundle.switchTimePlan(of: exercise)
-        guard let session else { return base }
-        return SlotPlanBundle.overlaying(
-            session, over: SlotPlanBundle.sessionBaseline(of: exercise), onto: base)
+        let effective = effective(session: session, exercise: exercise)
+        // A slot without a prescription gets one only if the session gave it
+        // prescription values; a notes-only edit doesn't invent an empty one.
+        var withoutNotes = effective
+        withoutNotes.slotNotes = base.slotNotes
+        let needsSnapshot = exercise.prescriptionSnapshot != nil || withoutNotes != base
+        var final = exercise
+        restore(
+            SessionBasePlan(
+                prescription: effective, hasPrescriptionSnapshot: needsSnapshot,
+                templates: nil),
+            into: &final)
+        return final
     }
 
     // MARK: Persistence
