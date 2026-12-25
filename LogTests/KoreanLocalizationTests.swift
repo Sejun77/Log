@@ -679,8 +679,8 @@ final class KoreanLocalizationTests: XCTestCase {
         // "not available yet" (a roadmap claim about settled behavior) to the
         // rule they actually state. Same two screens, same two strings' jobs;
         // `testTheNotAvailableYetCopyIsGone` pins that the old keys are gone.
-        "Progression targets are fixed for this session.",
-        "Per-set targets are fixed for this session.",
+        "Change progression targets in Edit Full Plan.",
+        "Change per-set targets in Edit Full Plan.",
     ]
 
     func testEffortTargetStringsLocalizeToKorean() throws {
@@ -851,8 +851,8 @@ final class KoreanLocalizationTests: XCTestCase {
             EffortTargetHelp.modesTitle,
             EffortTargetHelp.modesMessage,
             EffortTargetHelp.savedWhileAutoregOff,
-            "Progression targets are fixed for this session.",
-            "Per-set targets are fixed for this session.",
+            "Change progression targets in Edit Full Plan.",
+            "Change per-set targets in Edit Full Plan.",
         ]
     }
 

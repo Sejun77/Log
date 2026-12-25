@@ -445,6 +445,123 @@ final class SessionPlanEditingTests: SwiftDataTestHarness {
         XCTAssertEqual(item.status, .completed, "judged against the edited set count")
     }
 
+    // MARK: - The full editor's draft (slice 2)
+
+    private func draft(_ s: Session, logged: LoggedSlotSets = .init()) throws -> SessionPlanDraft {
+        try SessionPlanDraft(
+            exercise: s.exercise, session: s.session, mode: .strength,
+            equipment: "Barbell", logged: logged)
+    }
+
+    func testSavingADraftCommitsEveryKindOfEditMadeWithTheRealEditors() throws {
+        let r = routine(exercise("Bench"), strength)
+        var s = try open(r)
+        s.session.repMax = 12
+        let draft = try draft(s)
+        let p = draft.store.prescription
+        XCTAssertEqual(p.repMax, 12, "opens on the effective plan, quick edits included")
+
+        p.sets = 5
+        p.restSecondsBetweenSets = 45
+        p.tempo = "2-0-1-0"
+        p.setCustomEffortTargets([4, 3, 2, 1, 0], metric: .rir)
+        p.effortModeRaw = EffortMode.custom.rawValue
+        WarmupSchemeAuthoring.addStep(
+            to: p, kind: .fixedReps, reps: 1, percentOfWorking: nil, restSecondsAfter: 30,
+            note: "single", weight: 95, fallbackContext: context)
+        TechniquePlanAuthoring.addPlan(type: .restPause, to: p, fallbackContext: context)
+        draft.notes.stage("Pause on chest")                     // still being typed
+        XCTAssertEqual(s.effective.sets, 3, "nothing leaves the draft before Save")
+
+        try draft.commit(to: &s.session)
+        let e = s.effective
+        XCTAssertEqual([e.sets, e.repMax, e.restSecondsBetweenSets], [5, 12, 45])
+        XCTAssertEqual(e.tempo, "2-0-1-0")
+        XCTAssertEqual(e.customRIRTargets, [4, 3, 2, 1, 0])
+        XCTAssertEqual(e.warmupSteps.map(\.reps), [8, 3, 1])
+        XCTAssertEqual(e.techniques.map(\.type), [.dropset, .restPause])
+        XCTAssertEqual(e.slotNotes, "Pause on chest")
+        assertLiveMatchesEffective(s)
+        XCTAssertEqual(try self.draft(s).payload(), e, "reopening shows the latest plan")
+
+        XCTAssertEqual(SlotPlanBundle.capture(from: r.blocks[0].exercises[0]), strength)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<TechniquePlan>()), 1,
+                       "nothing was written into the user's store")
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<WarmupStep>()), 2)
+    }
+
+    func testCardioSegmentsEditedInADraftReachTheSession() throws {
+        var p = AlternativePrescriptionPayload()
+        p.sets = 1
+        p.usesDuration = true
+        p.durationMaxSeconds = 1800
+        p.cardioSegments = try segments(600)
+        var s = try open(routine(exercise("Run", equipment: nil, timeBased: true, cardio: true), p))
+        let draft = try SessionPlanDraft(
+            exercise: s.exercise, session: s.session, mode: .cardio, equipment: nil, logged: .init())
+        let replacement = try segments(900)
+        draft.store.prescription.setStructuredCardioPlan(replacement)
+        try draft.commit(to: &s.session)
+        XCTAssertEqual(s.effective.cardioSegments, replacement)
+        assertLiveMatchesEffective(s)
+    }
+
+    func testAnAbandonedOrUnchangedDraftLeavesTheSessionAsItWas() throws {
+        var s = try start(strength)
+        s.session.sets = 4
+        let before = s.sessions
+
+        let abandoned = try draft(s)
+        abandoned.store.prescription.sets = 9
+        abandoned.notes.stage("dropped")
+        XCTAssertEqual(s.sessions, before)
+        XCTAssertEqual(try draft(s).payload().sets, 4, "a new draft starts over")
+
+        try draft(s).commit(to: &s.session)
+        XCTAssertEqual(s.sessions, before, "Save without a change writes nothing")
+    }
+
+    func testARefusedDraftLeavesTheSessionAndCanBeCorrected() throws {
+        var s = try start(strength)
+        let before = s.sessions
+        let draft = try draft(s, logged: LoggedSlotSets(rows: [-1, 0, 1]))
+        draft.store.prescription.sets = 1
+        XCTAssertThrowsError(try draft.commit(to: &s.session)) {
+            XCTAssertEqual(($0 as? PlanEditRejection)?.violations, [.belowLoggedSets(minimum: 2)])
+            XCTAssertEqual(($0 as? PlanEditRejection)?.message.isEmpty, false)
+        }
+        XCTAssertEqual(s.sessions, before)
+        draft.store.prescription.sets = 2
+        try draft.commit(to: &s.session)
+        XCTAssertEqual(s.effective.sets, 2)
+    }
+
+    func testEditorLimitsMatchWhatTheCommitRefuses() throws {
+        var s = try start(strength)
+        let logged = LoggedSlotSets(rows: [-1, 2], drops: [2: [1, 2]])
+        let draft = try draft(s, logged: logged)
+        let limits = draft.limits
+        let techniques = draft.payload().techniques
+
+        XCTAssertTrue(limits.isWarmupPositionLocked(0))
+        XCTAssertFalse(limits.isWarmupPositionLocked(1))
+        XCTAssertEqual(limits.firstFreeWarmupPosition, 1)
+        XCTAssertEqual(limits.setsDepending(on: techniques[0], in: techniques, sets: 3), [2])
+        XCTAssertEqual(limits.minimumDrops(for: [2]), 2)
+        XCTAssertEqual(techniques[0].appliesToSetIndices, [2], "pinned where it was performed")
+        XCTAssertEqual(limits.allowedSetCounts(techniques: techniques, sets: 3), 3...20)
+
+        try draft.commit(to: &s.session)
+        XCTAssertNil(s.session.editedPlan, "pinning alone isn't an edit")
+        draft.store.prescription.sets = 5
+        try draft.commit(to: &s.session)
+        XCTAssertEqual(s.effective.sets, 5)
+
+        let free = PlanEditLimits(logged: .init(), templates: [])
+        XCTAssertFalse(free.isWarmupPositionLocked(0))
+        XCTAssertEqual(free.allowedSetCounts(techniques: techniques, sets: 3), 0...20)
+    }
+
     // MARK: - Keep and Reset
 
     private func lost(_ s: Session, to new: Exercise, from old: TrackingMode = .strength) -> [PlanPart] {
@@ -503,6 +620,7 @@ final class SessionPlanEditingTests: SwiftDataTestHarness {
         XCTAssertEqual(nothing, [])
         XCTAssertNil(SessionPrescription.keepMessage(for: nothing))
         XCTAssertNotNil(SessionPrescription.keepMessage(for: [.warmups, .tempo]))
+        XCTAssertNotNil(SessionPrescription.keepMessage(for: [], keepsWarmupWeights: true))
     }
 
     func testResetDropsEveryEditForTheNewExercisesDefaults() throws {
@@ -562,6 +680,14 @@ final class SessionPlanEditingTests: SwiftDataTestHarness {
         for key in [
             "Keeping the current plan won’t carry over: %@.",
             "Sets you’ve logged stay in the plan. Undo a logged set to remove it.",
+            "Edit Full Plan", "Can’t Save This Plan", "Logged",
+            "Warm-ups, techniques, effort targets and more, for this workout only.",
+            "Cardio segments and every other target, for this workout only.",
+            "To add sets after a logged drop set, use Edit Full Plan.",
+            "Set %lld is logged, so it has to stay in the plan.",
+            "Logged warm-up steps can’t be changed, moved or deleted. Undo them first.",
+            "Logged drops use this drop set. Undo them to remove it or its sets.",
+            "Check the warm-up weights after switching.",
             "Reps", "Duration", "Target distance", "Cardio Plan", "Effort", "Tempo", "Warmup",
             "Techniques", "Plan notes",
         ] {

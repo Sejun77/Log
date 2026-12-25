@@ -106,6 +106,10 @@ struct ActiveWorkoutView: View {
     /// selected — each time Finish is reached with routine changes pending.
     @State private var routineChangesSheet: RoutineChangesPresentation? = nil
     @State private var sessionPlans: [UUID: SessionPlan] = [:]
+    /// Keeps the full editor's scratch store alive while its screens animate
+    /// away. They hold only the store's models, and reading one after its
+    /// container is gone is a SwiftData fatal error.
+    @State private var lastFullPlanDraft: SessionPlanDraft?
     @State private var showEditPlanSheet = false
     @State private var showExerciseNotesSheet = false
     @State private var showSetupNotesSheet = false
@@ -1929,7 +1933,35 @@ struct ActiveWorkoutView: View {
             allowedSetCounts: SessionPrescription.allowedSetCounts(
                 session: sessionPlans[exercise.routineSlotID],
                 exercise: exercise,
-                logged: loggedSlotSets(exercise.routineSlotID)))
+                logged: loggedSlotSets(exercise.routineSlotID)),
+            makeFullDraft: { makeFullPlanDraft(for: exercise) },
+            saveFullDraft: { try saveFullPlanDraft($0, slotID: exercise.routineSlotID) })
+    }
+
+    private func makeFullPlanDraft(for exercise: PlanExercise) -> SessionPlanDraft? {
+        do {
+            let draft = try SessionPlanDraft(
+                exercise: exercise, session: sessionPlans[exercise.routineSlotID],
+                mode: slotTrackingMode(exercise),
+                equipment: resolvedActiveEquipment(for: exercise),
+                logged: loggedSlotSets(exercise.routineSlotID))
+            lastFullPlanDraft = draft
+            return draft
+        } catch {
+            print("[ActiveWorkout] the full plan editor could not open: \(error)")
+            AppHaptics.play(.actionRejected)
+            return nil
+        }
+    }
+
+    /// Commits a full edit to the session plan. The Edit Plan sheet's dismissal,
+    /// which follows, refreshes the rows and persists.
+    private func saveFullPlanDraft(_ draft: SessionPlanDraft, slotID: UUID) throws {
+        var session = sessionPlans[slotID] ?? SessionPlan()
+        try draft.commit(to: &session)
+        sessionPlans[slotID] = session
+        // Re-anchored, so that dismissal can't write an older note over it.
+        editPlanNotes.reset(to: session.slotNotes ?? "")
     }
 
     private func sessionPlanBinding(for slotID: UUID)
@@ -2030,6 +2062,8 @@ struct ActiveWorkoutView: View {
                     Image(systemName: "pencil.circle")
                         .foregroundStyle(.secondary)
                 }
+                // The gap between the text and the pencil opens it too.
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }
@@ -3087,6 +3121,8 @@ struct ActiveWorkoutView: View {
                     // session start until a resume happened to re-seed it.
                     if let slotID = currentExercise?.routineSlotID {
                         resyncCardioDraftsToTarget(slotID: slotID)
+                        // Ticks for segments the full editor removed.
+                        reconcileCardioSegmentChecks(slotID: slotID)
                     }
                     persistSessionPlans()
                 }
@@ -3426,11 +3462,17 @@ struct ActiveWorkoutView: View {
             let exercise = currentBlock?.exercises[safe: index],
             let newExercise = pendingSwapNewExercise
         else { return nil }
+        let session = sessionPlans[exercise.routineSlotID]
+        let lost = SessionPrescription.partsLostByKeeping(
+            exercise: exercise, session: session,
+            oldMode: slotTrackingMode(exercise), newMode: newExercise.trackingMode,
+            newEquipment: newExercise.equipmentType)
+        let hasFixedWeight = SessionPrescription.warmupSteps(session: session, exercise: exercise)
+            .contains { $0.kind == .fixedReps && $0.weight != nil }
         return SessionPrescription.keepMessage(
-            for: SessionPrescription.partsLostByKeeping(
-                exercise: exercise, session: sessionPlans[exercise.routineSlotID],
-                oldMode: slotTrackingMode(exercise), newMode: newExercise.trackingMode,
-                newEquipment: newExercise.equipmentType))
+            for: lost,
+            keepsWarmupWeights: hasFixedWeight && !lost.contains(.warmups)
+                && !isBodyweightEquipment(newExercise.equipmentType))
     }
 
     @ViewBuilder

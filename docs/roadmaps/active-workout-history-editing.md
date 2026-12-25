@@ -1,6 +1,6 @@
 # Log — Active Workout and History Editing Roadmap
 
-**Status:** P0 and P0.1 merged into `main` (merge `57e171f`), P1 merged (merge `c14d786`), 2026-12-24; P2 and P2.1 merged (merge `68a3cb0`), 2026-12-24. P3 merged (merge `57124e9`), 2026-12-24. **Milestone 1 complete.** P4 in progress on `feature/p4-active-prescription-editor`: slice 1 (engine) done, not merged; slice 2 (editor UI) not started.  
+**Status:** P0 and P0.1 merged into `main` (merge `57e171f`), P1 merged (merge `c14d786`), 2026-12-24; P2 and P2.1 merged (merge `68a3cb0`), 2026-12-24. P3 merged (merge `57124e9`), 2026-12-24. **Milestone 1 complete.** P4 in progress on `feature/p4-active-prescription-editor`: slices 1 (engine) and 2 (editor UI) done, not merged.  
 **Last consolidated:** 2026-12-24  
 **Source:** User-approved product decisions and Claude's read-only architecture audit.  
 **Purpose:** Durable source of truth for implementation, independent of chat context.
@@ -161,7 +161,7 @@ Checklist values indicate completion only when implementation and appropriate ve
 | P1 | Done, merged | `e34cce4` (+ report `3efc717`), merged in `c14d786` | 2026-12-24: `HistorySchemaCompatibilityTests` 10 (new) pass in Debug; with the Swift optimizer (`-O`, whole module) `HistorySchemaCompatibilityTests`, `WorkoutItemGroupingTests`, `WorkoutResumeServiceTests`, `WorkoutSummaryTests` and the rehearsal: 55 pass. Migration rehearsal on disposable copies of backup `LogContainer_2026_12_24_1009`: identical before/after. Debug and Release Simulator builds succeed. | See P1 notes below |
 | P2 | Merged | P2 `0a6a775`, P2.1 `958f725`; merge `68a3cb0` (pushed) | 2026-12-24: `SessionPrescriptionTests` 15 (new) plus 15 related classes (switch, resume, session plan, alternatives, routine update, lifecycle): 412 tests pass in Debug. With `-O` (whole module): 114 tests pass. Debug and Release Simulator builds succeed. Simulator start/resume check passed (see notes). P2.1: `SessionPrescriptionTests` 23 (8 new); 18 classes, 489 tests pass in Debug; 80 tests pass with `-O`; Debug and Release builds succeed. | See P2 and P2.1 notes below |
 | P3 | Merged | `70207cd`, presentation fix `c93f5e7`; merge `57124e9` (pushed) | 2026-12-24: `WorkoutFinalizerTests` 14 (new) plus 34 related classes (lifecycle, History, summary, grouping, analytics, prefill, CSV, switch, resume, session plans, localization): 782 tests pass in Debug. With `-O` (whole module), 10 classes: 138 pass. Debug and Release Simulator builds succeed. Presentation fix: `HistoryItemStatusLabelTests` 6 (new) with 6 related classes, 183 pass in Debug; 20 pass with `-O`; both builds succeed. | See P3 notes below |
-| P4 | Slice 1 of 2 done, not merged | `feature/p4-active-prescription-editor` | 2026-12-25: `SessionPlanEditingTests` 18 (new). Full `LogTests` (2,937 tests, 1 opt-in skip): all pass with `-O`; in Debug all pass except the timing-based `MainThreadStallMonitorTests.test_recordsALongPass`, which failed under parallel load and passes when run alone. Debug and Release Simulator builds succeed. | See P4 slice 1 notes below |
+| P4 | Slices 1 and 2 done, not merged | `feature/p4-active-prescription-editor` | 2026-12-25: `SessionPlanEditingTests` 23 (new). Full `LogTests` (2,942 tests, 1 opt-in skip): 0 failures in Debug and with `-O`, run one after the other; `MainThreadStallMonitorTests.test_recordsALongPass`, which failed under parallel load in slice 1, passes in both. `PlanEditorTests` (5 UI tests) pass on disposable Simulators. Debug and Release Simulator builds succeed. | See P4 slice 1 and slice 2 notes below |
 | P5 | Not started | — | — | |
 | P6 | Not started | — | — | |
 | P7 | Not started | — | — | |
@@ -350,6 +350,29 @@ Checklist values indicate completion only when implementation and appropriate ve
   - editing a plan no longer rewrites a logged row's displayed reps or duration when they equalled the old target.
 - **Slice 2 must:** seed the scratch editor with `effective`, commit through `commitEdit` and show its violations, then run the existing Edit Plan dismissal steps (inputs, cardio drafts, persist) plus the cardio checklist reconcile. Consider the fixed-weight warm-up warning after Keep.
 - **Not verified on screen:** the dialog text, the set-stepper limit and its caption.
+
+### P4 slice 2 notes: full editor UI (2026-12-25)
+
+- **Entry:** Active Workout → Plan card → Edit Plan → **Edit Full Plan** (`SessionPrescriptionEditor`). The quick sheet is otherwise unchanged. The whole Plan row is now tappable (its empty middle ignored taps before).
+- **Reuse:** the Routine Editor's `SlotPrescriptionSection` with its warm-up, technique, effort-mode and cardio-segment editors, over an `AlternativeDraftStore` scratch container. No second set of controls and no new representation. Prepared alternatives are hidden.
+- **Flow:** `SessionPlanDraft` seeds from `SessionPrescription.effective` → edits stay in the scratch store → Save turns them into an `AlternativePrescriptionPayload` → `commitEdit` validates and stores `SessionPlan.editedPlan` → the Edit Plan dismissal steps run (inputs, cardio drafts, checklist reconcile, persist). An unchanged draft writes nothing. Neither the routine nor `basePlan` is written.
+- **Cancel / rejection:** Cancel drops the scratch store. The sheet can't be swiped away. A refused Save shows "Can’t Save This Plan" with the reasons, keeps the draft open and leaves the previous plan as it was.
+- **Logged work:** `PlanEditLimits` (an environment value, nil in the Routine Editor) disables what `commitEdit` would refuse and says why: the set stepper's floor, logged warm-up steps, and a drop set with logged drops. `commitEdit` remains the authority.
+- **Drop set on "last set":** once it has logged drops, the full editor pins it to its set, so sets can be added after it. The quick editor can't, and points to Edit Full Plan.
+- **Keep / Reset:** Keep carries the edited plan. The dialog also says "Check the warm-up weights after switching." when fixed warm-up weights would carry over. Reset is unchanged.
+- **Tests:** `SessionPlanEditingTests` (5 new for the draft, 23 in all); new `LogUITests/PlanEditorTests` (5) with a Debug-Simulator-only fixture, `--ui-test-plan-editor`.
+- **Seen on screen** (iPhone Simulator, disposable stores):
+  - Cancel, then Save of sets, effort progression, a warm-up step and a technique; a later quick edit keeping them; reopening; cold resume; "RIR 2 → 1.5" in History after Finish;
+  - a cardio segment added and shown in the checklist;
+  - the set, warm-up and drop-set limits with their messages;
+  - the Keep / Reset dialog, the result of Keep and the result of Reset.
+- **Tests only, not seen on screen:** the "Can’t Save This Plan" alert (the disabled controls prevent it), per-set custom targets, tempo and notes, and warm-ups and techniques in the finished record (History doesn't display them).
+- **Remaining:**
+  - An open editor's draft is lost if the app is killed before Save.
+  - Weights in the plan are warm-up weights only; the prescription has no working-set weight field.
+  - Save Routine Changes still offers only the quick fields (P8).
+  - "Add Segment" opens only from its label, not from the empty part of its row. This is in the unchanged shared cardio editor.
+  - Not installed on a device.
 
 ## 8. Agent handoff rules
 

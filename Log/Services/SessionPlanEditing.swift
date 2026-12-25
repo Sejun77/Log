@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 
 // ======================================================
 // MARK: - Full plan edits in an active workout (P4)
@@ -184,6 +184,105 @@ enum PlanEditViolation: Equatable {
 
 struct PlanEditRejection: Error, Equatable {
     var violations: [PlanEditViolation]
+
+    /// What the user reads when Save is refused.
+    var message: String {
+        let reasons = violations.map { violation -> String in
+            switch violation {
+            case .belowLoggedSets(let minimum):
+                return String(localized: "Set \(minimum) is logged, so it has to stay in the plan.")
+            case .loggedWarmupsChanged:
+                return PlanEditLimits.warmupReason
+            case .loggedDropsLost:
+                return PlanEditLimits.dropsReason
+            }
+        }
+        return reasons.joined(separator: "\n")
+    }
+}
+
+// MARK: - Limits inside the editors
+
+/// What the shared prescription editors must not let the user do while the
+/// plan belongs to a running workout. Set only by `SessionPrescriptionEditor`;
+/// nil (the routine and alternative editors) means no limits.
+///
+/// `commitEdit` is what enforces the rules. This only keeps the user from
+/// building a plan it would refuse.
+struct PlanEditLimits {
+    var logged: LoggedSlotSets
+    var templates: [PlanSetTemplate]
+
+    static var warmupReason: String {
+        String(localized: "Logged warm-up steps can’t be changed, moved or deleted. Undo them first.")
+    }
+    static var dropsReason: String {
+        String(localized: "Logged drops use this drop set. Undo them to remove it or its sets.")
+    }
+
+    func setCount(_ sets: Int?) -> Int {
+        if let sets, sets > 0 { return sets }
+        return max(1, templates.count)
+    }
+
+    /// Steps up to the last logged one keep their positions, because a warm-up
+    /// log knows only its step's position.
+    func isWarmupPositionLocked(_ order: Int) -> Bool {
+        logged.warmupOrders.max().map { order <= $0 } ?? false
+    }
+
+    /// The first position an unlogged step may move to.
+    var firstFreeWarmupPosition: Int { (logged.warmupOrders.max() ?? -1) + 1 }
+
+    func allowedSetCounts(
+        techniques: [TechniquePlanSnapshot], sets: Int?
+    ) -> ClosedRange<Int> {
+        SessionPrescription.allowedSetCounts(
+            techniques: techniques, current: setCount(sets), templates: templates, logged: logged)
+    }
+
+    /// The sets whose logged drops belong to `technique`.
+    func setsDepending(
+        on technique: TechniquePlanSnapshot, in techniques: [TechniquePlanSnapshot], sets: Int?
+    ) -> Set<Int> {
+        guard technique.type == .dropset else { return [] }
+        return Set(logged.setsWithDrops.filter {
+            TechniqueTargeting.dropset(
+                in: techniques, for: $0, setCount: setCount(sets), templates: templates) == technique
+        })
+    }
+
+    func minimumDrops(for sets: Set<Int>) -> Int {
+        max(1, sets.compactMap { logged.drops[$0]?.max() }.max() ?? 1)
+    }
+
+    /// Names the set of a "last set" drop set whose drops are logged, so adding
+    /// sets in the editor leaves it where it was performed.
+    func pinningLoggedDropSets(
+        in techniques: [TechniquePlanSnapshot], sets: Int?
+    ) -> [TechniquePlanSnapshot] {
+        techniques.map { technique in
+            let dependent = setsDepending(on: technique, in: techniques, sets: sets)
+            guard !dependent.isEmpty, technique.appliesToSetIndices.isEmpty,
+                technique.appliesTo == .lastWorkingSet
+            else { return technique }
+            var pinned = technique
+            pinned.appliesToSetIndicesRaw = dependent.sorted().map(String.init)
+                .joined(separator: ",")
+            return pinned
+        }
+    }
+}
+
+private struct PlanEditLimitsKey: EnvironmentKey {
+    static let defaultValue: PlanEditLimits? = nil
+}
+
+extension EnvironmentValues {
+    var planEditLimits: PlanEditLimits? {
+        get { self[PlanEditLimitsKey.self] }
+        set { self[PlanEditLimitsKey.self] = newValue }
+    }
 }
 
 // MARK: - Technique targeting
@@ -312,19 +411,26 @@ extension SessionPrescription {
     /// follows the *last* set also stops the count from growing once its drops
     /// are logged, because it would move away from them.
     static func allowedSetCounts(
-        session: SessionPlan?, exercise: PlanExercise, logged: LoggedSlotSets,
-        limit: Int = 20
+        session: SessionPlan?, exercise: PlanExercise, logged: LoggedSlotSets
+    ) -> ClosedRange<Int> {
+        allowedSetCounts(
+            techniques: techniques(session: session, exercise: exercise),
+            current: workingSetCount(session: session, exercise: exercise),
+            templates: exercise.templates, logged: logged)
+    }
+
+    static func allowedSetCounts(
+        techniques: [TechniquePlanSnapshot], current: Int,
+        templates: [PlanSetTemplate], logged: LoggedSlotSets, limit: Int = 20
     ) -> ClosedRange<Int> {
         let lower = logged.minimumWorkingSets
         guard !logged.setsWithDrops.isEmpty else { return lower...max(lower, limit) }
 
-        let current = workingSetCount(session: session, exercise: exercise)
-        let techniques = techniques(session: session, exercise: exercise)
         func dropsStay(_ count: Int) -> Bool {
             logged.setsWithDrops.allSatisfy { set in
                 func drop(_ n: Int) -> TechniquePlanSnapshot? {
                     TechniqueTargeting.dropset(
-                        in: techniques, for: set, setCount: n, templates: exercise.templates)
+                        in: techniques, for: set, setCount: n, templates: templates)
                 }
                 return drop(current) == nil || drop(count) == drop(current)
             }
@@ -414,11 +520,23 @@ extension SessionPrescription {
         }
     }
 
-    /// The line the Keep / Reset choice shows, or nil when Keep loses nothing.
-    static func keepMessage(for parts: [PlanPart]) -> String? {
-        guard !parts.isEmpty else { return nil }
-        let list = parts.map(\.title).joined(separator: ", ")
-        return String(localized: "Keeping the current plan won’t carry over: \(list).")
+    /// The line the Keep / Reset choice shows, or nil when Keep loses nothing
+    /// and leaves nothing to check.
+    /// - Parameter keepsWarmupWeights: fixed warm-up weights chosen for the old
+    ///   exercise would carry over.
+    static func keepMessage(
+        for parts: [PlanPart], keepsWarmupWeights: Bool = false
+    ) -> String? {
+        var lines: [String] = []
+        if !parts.isEmpty {
+            let list = parts.map(\.title).joined(separator: ", ")
+            lines.append(
+                String(localized: "Keeping the current plan won’t carry over: \(list)."))
+        }
+        if keepsWarmupWeights {
+            lines.append(String(localized: "Check the warm-up weights after switching."))
+        }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 
     // MARK: Save Routine Changes

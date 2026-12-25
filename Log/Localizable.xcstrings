@@ -4,6 +4,61 @@
     "" : {
 
     },
+    "Can’t Save This Plan" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "플랜을 저장할 수 없음"
+          }
+        }
+      }
+    },
+    "Cardio segments and every other target, for this workout only." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "유산소 구간과 모든 목표를 이번 운동에만 적용합니다."
+          }
+        }
+      }
+    },
+    "Change per-set targets in Edit Full Plan." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "세트별 목표는 전체 플랜 편집에서 변경하세요."
+          }
+        }
+      }
+    },
+    "Change progression targets in Edit Full Plan." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "프로그레션 목표는 전체 플랜 편집에서 변경하세요."
+          }
+        }
+      }
+    },
+    "Check the warm-up weights after switching." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "운동을 바꾼 뒤 워밍업 무게를 확인하세요."
+          }
+        }
+      }
+    },
     "Couldn’t Delete Workout" : {
       "localizations" : {
         "ko" : {
@@ -54,6 +109,17 @@
         }
       }
     },
+    "Edit Full Plan" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "전체 플랜 편집"
+          }
+        }
+      }
+    },
     "Exit Anyway" : {
       "localizations" : {
         "ko" : {
@@ -71,6 +137,39 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "현재 플랜을 유지해도 다음 항목은 이어지지 않습니다: %@."
+          }
+        }
+      }
+    },
+    "Logged" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기록됨"
+          }
+        }
+      }
+    },
+    "Logged drops use this drop set. Undo them to remove it or its sets." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기록한 드롭이 이 드롭 세트를 사용합니다. 드롭 세트나 적용 세트를 제거하려면 먼저 기록을 취소하세요."
+          }
+        }
+      }
+    },
+    "Logged warm-up steps can’t be changed, moved or deleted. Undo them first." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기록한 워밍업 단계는 변경, 이동 또는 삭제할 수 없습니다. 먼저 기록을 취소하세요."
           }
         }
       }
@@ -126,6 +225,17 @@
         }
       }
     },
+    "Set %lld is logged, so it has to stay in the plan." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld세트가 기록되어 있어 플랜에 남아 있어야 합니다."
+          }
+        }
+      }
+    },
     "Sets you’ve logged stay in the plan. Undo a logged set to remove it." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -164,6 +274,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "앱이 종료되면 사라집니다."
+          }
+        }
+      }
+    },
+    "To add sets after a logged drop set, use Edit Full Plan." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기록한 드롭 세트 뒤에 세트를 추가하려면 전체 플랜 편집을 사용하세요."
+          }
+        }
+      }
+    },
+    "Warm-ups, techniques, effort targets and more, for this workout only." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "워밍업, 운동 기법, 강도 목표 등을 이번 운동에만 적용합니다."
           }
         }
       }
@@ -4140,18 +4272,6 @@
         }
       }
     },
-    "Per-set targets are fixed for this session." : {
-      "comment" : "In-workout Edit Plan sheet: why a custom per-set effort list is read-only. States the rule; the previous copy read as an unfinished feature.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "세트별 목표는 이 세션에서 고정됩니다."
-          }
-        }
-      }
-    },
     "Percent of Working Weight" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4270,18 +4390,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "운동을 기록하면 여기에 프로그레션이 표시됩니다."
-          }
-        }
-      }
-    },
-    "Progression targets are fixed for this session." : {
-      "comment" : "In-workout Edit Plan sheet: why a progression is read-only. States the rule; the previous copy read as an unfinished feature.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "프로그레션 목표는 이 세션에서 고정됩니다."
           }
         }
       }
