@@ -646,6 +646,21 @@ struct ActiveWorkoutView: View {
         }
     }
 
+    /// Fresh entry fields for a slot with nothing logged: last performance
+    /// over the plan's targets.
+    private func seedInputs(for exercise: PlanExercise) {
+        let setCount = effectiveSetCount(
+            for: exercise, resolvedTemplates: exercise.templates)
+        var perSet: [Int: (reps: String, weight: String, duration: String)] = [:]
+        for i in 0..<setCount {
+            let template =
+                exercise.templates[safe: i] ?? defaultTemplate(for: exercise, at: i)
+            perSet[i] = tier4Default(for: exercise, setIndex: i, template: template)
+        }
+        inputsByExerciseID[exercise.routineSlotID] = perSet
+        loggedByExercise[exercise.routineSlotID] = []
+    }
+
     private func ensureInputsInitializedFromPlan() {
         guard inputsByExerciseID.isEmpty else { return }
         for block in plan.blocks {
@@ -3334,6 +3349,35 @@ struct ActiveWorkoutView: View {
         persistSessionLayout()
     }
 
+    /// Adds an exercise to this session only (P6), right after the current one
+    /// or its superset unless `destination` says otherwise. The exercise on
+    /// screen stays unless `goTo`. The control that calls this is slice 2.
+    ///
+    /// Saved like any layout and plan change: a failure keeps the exercise in
+    /// memory, shows the unsaved banner and is retried.
+    private func addExercise(
+        _ exercise: Exercise, prescription: AlternativePrescriptionPayload? = nil,
+        at destination: Int? = nil, goTo: Bool = false
+    ) {
+        guard workout != nil else { return }
+        let added = SessionAddedExercise.make(exercise, prescription: prescription)
+        let slotID = added.exercise.routineSlotID
+        plan.insert(added.exercise, at: destination, after: currentExercise?.routineSlotID)
+        sessionPlans[slotID] = added.session
+        activeGuard.activePlan = plan
+        activeGuard.lockExercises([exercise.id])
+
+        refreshCardioSlots()
+        refreshLastPerformancePrefill(forSlotID: slotID, exerciseID: exercise.id)
+        seedCardioDraftsFromTarget(slotID: slotID)
+        seedInputs(for: added.exercise)
+        syncToGuardCaches()
+
+        persistSessionLayout()
+        persistSessionPlans()
+        if goTo { currentSlotID = slotID }
+    }
+
     /// The exercise menu beside the title, with its sheets.
     private func exerciseMenu(for exercise: PlanExercise) -> some View {
         let slotID = exercise.routineSlotID
@@ -3948,25 +3992,10 @@ struct ActiveWorkoutView: View {
         // so a draft kept by a cardio → cardio "Keep current plan" wins.
         seedCardioDraftsFromTarget(slotID: slotID)
 
-        let swappedCount = effectiveSetCount(
-            for: swappedPlanEx, resolvedTemplates: newTemplates)
-        var perSet: [Int: (reps: String, weight: String, duration: String)] =
-            [:]
-        for i in 0..<swappedCount {
-            let tpl =
-                newTemplates[safe: i]
-                ?? defaultTemplate(for: swappedPlanEx, at: i)
-            perSet[i] = tier4Default(
-                for: swappedPlanEx, setIndex: i, template: tpl)
-        }
-
-        inputsByExerciseID[slotID] = perSet
-        loggedByExercise[slotID] = []
+        seedInputs(for: swappedPlanEx)
         // Keep existing session plan for this slot (user edits preserved across swaps).
         // A "Reset plan" option will be added in Phase 5d.
 
-        activeGuard.inputsCache[slotID] = perSet
-        activeGuard.loggedCache[slotID] = []
         // Exercise.notes is sourced live via `fetchExercise(...)` in the
         // active-workout Notes section, so swapping no longer needs to
         // seed any per-slot notes cache. The library Exercise's `notes`
@@ -3975,8 +4004,13 @@ struct ActiveWorkoutView: View {
         // `currentExerciseID`.
         syncToGuardCaches()
 
-        // 5) Update locks
-        activeGuard.unlockExercises([oldExerciseID])
+        // 5) Update locks. The replaced exercise stays locked while another
+        // slot still uses it.
+        if !plan.blocks.contains(where: { block in
+            block.exercises.contains { $0.currentExerciseID == oldExerciseID }
+        }) {
+            activeGuard.unlockExercises([oldExerciseID])
+        }
         activeGuard.lockExercises([newEx.id])
 
         // 6) Remove any existing WorkoutItem for this slot (replaced exercise)

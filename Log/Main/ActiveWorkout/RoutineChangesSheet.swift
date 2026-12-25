@@ -48,7 +48,8 @@ func routineChangeRows(
 ) -> [RoutineChangeRow] {
     var currentNames: [PersistentIdentifier: String] = [:]
     for exercise in exercises {
-        currentNames[exercise.routineExerciseID] = exercise.name
+        guard let id = exercise.routineExerciseID else { continue }
+        currentNames[id] = exercise.name
     }
     let byID = Dictionary(
         requests.map { ($0.routineExerciseID, $0) },

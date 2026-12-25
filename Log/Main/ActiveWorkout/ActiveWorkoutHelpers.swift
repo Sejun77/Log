@@ -926,7 +926,7 @@ func routineTemplateRequests(
     exercises: [PlanExercise],
     sessionPlans: [UUID: SessionPlan]
 ) -> [RoutineTemplateUpdate.SlotRequest] {
-    exercises.filter(\.isInRoutine).map { exercise in
+    exercises.compactMap { exercise in
         let session = SessionPrescription.routineOffer(
             sessionPlans[exercise.routineSlotID], for: exercise)
         return RoutineTemplateUpdate.SlotRequest(
