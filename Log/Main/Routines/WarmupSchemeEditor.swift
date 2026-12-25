@@ -26,6 +26,7 @@ struct WarmupSchemeEditor: View {
     /// which is off-screen while this editor is pushed, so it cannot notice the
     /// change for itself. See `AlternativeDraftCommit`.
     var onGraphChange: (() -> Void)? = nil
+    @Environment(\.planEditLimits) private var limits
     @State private var showAddStep = false
     /// Non-nil drives the edit sheet (`.sheet(item:)`). Set by a row tap; the
     /// same `WarmupStepEditSheet` is reused in edit mode and writes changes
@@ -173,29 +174,46 @@ struct WarmupSchemeEditor: View {
                     WarmupStepRow(
                         step: step,
                         isBodyweight: isBodyweight,
-                        isCardio: isCardio)
+                        isCardio: isCardio,
+                        isLogged: isLogged(step))
                         .frame(
                             maxWidth: .infinity, minHeight: 44,
                             alignment: .leading)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .disabled(isLogged(step))
                 .accessibilityIdentifier("warmupStepRow_\(step.order)")
+                .moveDisabled(isPositionLocked(step))
                 .swipeActions(allowsFullSwipe: false) {
-                    Button {
-                        if let idx = sortedSteps.firstIndex(where: {
-                            $0.id == step.id
-                        }) {
-                            pendingDeleteOffsets = IndexSet(integer: idx)
+                    if !isPositionLocked(step) {
+                        Button {
+                            if let idx = sortedSteps.firstIndex(where: {
+                                $0.id == step.id
+                            }) {
+                                pendingDeleteOffsets = IndexSet(integer: idx)
+                            }
+                        } label: {
+                            Label("Delete", systemImage: "trash")
                         }
-                    } label: {
-                        Label("Delete", systemImage: "trash")
+                        .tint(.red)
                     }
-                    .tint(.red)
                 }
             }
             .onMove(perform: moveSteps)
+        } footer: {
+            if limits?.logged.warmupOrders.isEmpty == false {
+                Text(verbatim: PlanEditLimits.warmupReason)
+            }
         }
+    }
+
+    private func isLogged(_ step: WarmupStep) -> Bool {
+        limits?.logged.warmupOrders.contains(step.order) ?? false
+    }
+
+    private func isPositionLocked(_ step: WarmupStep) -> Bool {
+        limits?.isWarmupPositionLocked(step.order) ?? false
     }
 
     // Every mutation below delegates to `WarmupSchemeAuthoring`, which resolves
@@ -255,7 +273,8 @@ struct WarmupSchemeEditor: View {
 
     private func moveSteps(from source: IndexSet, to destination: Int) {
         WarmupSchemeAuthoring.moveSteps(
-            fromOffsets: source, toOffset: destination,
+            fromOffsets: source,
+            toOffset: max(destination, limits?.firstFreeWarmupPosition ?? 0),
             in: prescription, fallbackContext: ctx)
         didChangeGraph()
     }
@@ -269,9 +288,17 @@ private struct WarmupStepRow: View {
     /// opens — a cardio step must never be captioned "Fixed Weight".
     var isBodyweight: Bool = false
     var isCardio: Bool = false
+    /// Logged in the running workout, so not editable (`PlanEditLimits`).
+    var isLogged: Bool = false
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack {
+                if isLogged {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.green)
+                        .accessibilityLabel(Text("Logged"))
+                }
                 // `.noteOnly` keeps its shorter row caption ("Note"); only the
                 // weight-dependent `.fixedReps` / `.percentage` wording is
                 // taken from the shared label rule.

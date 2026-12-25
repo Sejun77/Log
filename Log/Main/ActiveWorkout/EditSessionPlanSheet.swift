@@ -2,18 +2,12 @@ import SwiftUI
 
 // MARK: - Edit Session Plan Sheet
 
-/// Structured Cardio Slice 12D — **segment editing is deliberately not here.**
+/// The quick editor for the common targets, applied as they change.
 ///
-/// The sheet edits the plan through per-field bindings, so a slot's
-/// `cardioSegmentsData` passes through it untouched: opening Edit Plan, changing
-/// the target distance, and closing it leaves the structured plan exactly as the
-/// session started with. Authoring segments stays in the routine editor
-/// (`CardioSegmentPlanEditor`), which owns add / reorder / delete and the
-/// per-segment sheet.
-///
-/// Building a second segment editor inside the active workout would duplicate
-/// that screen onto the highest-risk surface in the app for a mid-session need
-/// nobody has reported yet. Deferred to 12E/12F, gated on that report.
+/// Everything else (warm-ups, techniques, effort progressions and per-set
+/// targets, cardio segments) passes through it untouched and is edited in the
+/// full editor it opens (`SessionPrescriptionEditor`), which has its own Cancel
+/// and Save.
 struct EditSessionPlanSheet: View {
     @Binding var plan: SessionPlan
     /// Slot-notes draft, owned by `ActiveWorkoutView`.
@@ -41,6 +35,15 @@ struct EditSessionPlanSheet: View {
     /// back to a strength exercise still has its targets. Defaults to false,
     /// so every existing construction site is unaffected.
     var isCardio: Bool = false
+    /// P4 — the set counts that keep every logged set and logged drop in the
+    /// plan (`SessionPrescription.allowedSetCounts`).
+    var allowedSetCounts: ClosedRange<Int> = 0...20
+    /// Builds the full editor's draft from the slot's current plan; nil if it
+    /// can't be opened.
+    let makeFullDraft: () -> SessionPlanDraft?
+    /// Commits the full editor's draft; throws when the plan is refused.
+    let saveFullDraft: (SessionPlanDraft) throws -> Void
+    @State private var fullDraft: SessionPlanDraft?
     @Environment(\.dismiss) private var dismiss
 
     /// Cardio Slice 8 patch: observable, so a Settings change re-renders this
@@ -94,7 +97,15 @@ struct EditSessionPlanSheet: View {
                 }
 
                 Section("Sets & Rest") {
-                    intStepperRow("Sets", keyPath: \.sets, range: 0...20)
+                    intStepperRow("Sets", keyPath: \.sets, range: allowedSetCounts)
+                    if allowedSetCounts.lowerBound > 0 {
+                        LoggedSetsCaption()
+                    }
+                    if allowedSetCounts.upperBound < 20 {
+                        Text("To add sets after a logged drop set, use Edit Full Plan.")
+                            .font(.dsCaption)
+                            .foregroundStyle(.secondary)
+                    }
                     restRow("Rest between sets", keyPath: \.restSecondsBetweenSets)
                     restRow("Rest after exercise", keyPath: \.restSecondsAfterExercise)
                 }
@@ -125,11 +136,35 @@ struct EditSessionPlanSheet: View {
                         onCommit: onCommitNotes
                     )
                 }
+
+                Section {
+                    Button {
+                        // The draft starts from the plan, so the plan must hold
+                        // a note still being typed.
+                        onCommitNotes()
+                        fullDraft = makeFullDraft()
+                    } label: {
+                        Label("Edit Full Plan", systemImage: "slider.horizontal.3")
+                    }
+                    .accessibilityIdentifier("editFullPlan")
+                } footer: {
+                    if isCardio {
+                        Text("Cardio segments and every other target, for this workout only.")
+                    } else {
+                        Text("Warm-ups, techniques, effort targets and more, for this workout only.")
+                    }
+                }
             }
             // The Notes field is multiline — Return inserts a newline, so a
             // dismiss control is needed beside the top-bar Close, which dismisses
             // the whole sheet, not the keyboard.
             .keyboardDismissStrip()
+            // Saving closes this sheet too: its dismissal is where the edited
+            // plan reaches the set rows and is persisted.
+            .sheet(item: $fullDraft) { draft in
+                SessionPrescriptionEditor(
+                    draft: draft, onSave: saveFullDraft, onSaved: { dismiss() })
+            }
             .navigationTitle("Edit Plan")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -150,7 +185,7 @@ struct EditSessionPlanSheet: View {
     ///  - autoreg `.none` → nothing.
     ///  - Single → editable single RIR/RPE override (v1 in-session behavior).
     ///  - Progression → read-only resolved summary (`"RPE 8 → 10"`) + note;
-    ///    no fake single stepper. In-session progression editing is deferred.
+    ///    no fake single stepper. The full editor changes it.
     ///  - None → read-only "None" (no stale single stepper).
     @ViewBuilder
     private var effortContent: some View {
@@ -177,11 +212,7 @@ struct EditSessionPlanSheet: View {
                 }
             case .progression:
                 effortReadOnlyRow(snapshotSummary ?? "—")
-                // M5 — states the rule, not a roadmap. Nothing about the
-                // behavior changed: a progression is frozen at session start
-                // and the rows render it; "not available yet" implied a
-                // half-built feature rather than a deliberate one.
-                Text("Progression targets are fixed for this session.")
+                Text("Change progression targets in Edit Full Plan.")
                     .font(.dsCaption)
                     .foregroundStyle(.secondary)
             // Read-only for the same reason `.progression` is: the sheet edits
@@ -191,7 +222,7 @@ struct EditSessionPlanSheet: View {
             // is shown instead and the rows keep displaying it.
             case .custom:
                 effortReadOnlyRow(snapshotSummary ?? "—")
-                Text("Per-set targets are fixed for this session.")
+                Text("Change per-set targets in Edit Full Plan.")
                 .font(.dsCaption)
                 .foregroundStyle(.secondary)
             }
@@ -270,10 +301,15 @@ struct EditSessionPlanSheet: View {
         return Stepper(
             "\(title): \(valStr)",
             value: Binding(
-                get: { plan[keyPath: keyPath] ?? 0 },
-                set: { plan[keyPath: keyPath] = $0 == 0 ? nil : $0 }
+                get: { current },
+                set: {
+                    let value = min(max($0, range.lowerBound), range.upperBound)
+                    plan[keyPath: keyPath] = value == 0 ? nil : value
+                }
             ),
-            in: range,
+            // Widened to hold the current value: an unset or older count may
+            // lie outside `range`, and steps back into it.
+            in: min(current, range.lowerBound)...max(current, range.upperBound),
             step: step
         )
     }

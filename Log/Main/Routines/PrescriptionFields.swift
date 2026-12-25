@@ -64,6 +64,10 @@ struct SlotPrescriptionSection: View {
     /// stored `SlotAlternative` payload only through a commit, and which is
     /// off-screen while either editor is pushed. See `AlternativeDraftCommit`.
     var onNestedGraphChange: (() -> Void)? = nil
+    /// The plan-note draft, when the caller needs to commit it itself. Set only
+    /// by `SessionPrescriptionEditor`, whose Save must take a note still being
+    /// typed.
+    var notesDraft: TextDraftController? = nil
     /// Phase 5.2 — when true (routine is in use by an active workout),
     /// the Section's content is non-interactive but still visible /
     /// scrollable. Applied to the Section itself so the parent List's
@@ -161,7 +165,7 @@ struct SlotPrescriptionSection: View {
                 }
             }
 
-            SlotNotesField(re: re, onCommit: onNestedGraphChange)
+            SlotNotesField(re: re, controller: notesDraft, onCommit: onNestedGraphChange)
                 .id(re.persistentModelID)
         } header: {
             Text("Prescription")
@@ -325,9 +329,20 @@ private struct PrescriptionFields: View {
 
     private var isTimeBased: Bool { trackingMode != .strength }
 
+    @Environment(\.planEditLimits) private var limits
+
+    private var allowedSetCounts: ClosedRange<Int> {
+        limits?.allowedSetCounts(
+            techniques: prescription.techniquePlans.sorted { $0.order < $1.order }
+                .map(TechniquePlanSnapshot.init(from:)),
+            sets: prescription.sets) ?? 0...20
+    }
+
     var body: some View {
         if !hideSetsField {
-            optionalIntStepper("Sets", keyPath: \.sets, range: 0...20)
+            let allowed = allowedSetCounts
+            optionalIntStepper("Sets", keyPath: \.sets, range: allowed)
+            if allowed.lowerBound > 0 { LoggedSetsCaption() }
         }
 
         // Duration and rest use `DurationFieldRow` (preset strip + h/m/s
@@ -719,10 +734,15 @@ private struct PrescriptionFields: View {
         return Stepper(
             "\(title): \(valStr)",
             value: Binding(
-                get: { prescription[keyPath: keyPath] ?? 0 },
-                set: { prescription[keyPath: keyPath] = $0 == 0 ? nil : $0 }
+                get: { current },
+                set: {
+                    let value = min(max($0, range.lowerBound), range.upperBound)
+                    prescription[keyPath: keyPath] = value == 0 ? nil : value
+                }
             ),
-            in: range,
+            // Widened to hold a current value outside `range`, which then
+            // steps back into it.
+            in: min(current, range.lowerBound)...max(current, range.upperBound),
             step: step
         )
     }
@@ -953,11 +973,13 @@ private struct SlotNotesField: View {
     @State private var draft: String
     @FocusState private var isFocused: Bool
 
-    init(re: RoutineExercise, onCommit: (() -> Void)?) {
+    init(
+        re: RoutineExercise, controller: TextDraftController?, onCommit: (() -> Void)?
+    ) {
         self.re = re
         self.onCommit = onCommit
         let stored = re.templateNotes ?? ""
-        _controller = State(initialValue: TextDraftController(stored))
+        _controller = State(initialValue: controller ?? TextDraftController(stored))
         _draft = State(initialValue: stored)
     }
 
@@ -998,5 +1020,14 @@ private struct SlotNotesField: View {
         if !isFocused, !controller.isDirty, draft != controller.text {
             draft = controller.text
         }
+    }
+}
+
+/// Why the set stepper stops at the last logged set.
+struct LoggedSetsCaption: View {
+    var body: some View {
+        Text("Sets you’ve logged stay in the plan. Undo a logged set to remove it.")
+            .font(.dsCaption)
+            .foregroundStyle(.secondary)
     }
 }

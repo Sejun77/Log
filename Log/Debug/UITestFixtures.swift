@@ -20,6 +20,69 @@ enum UITestFixtures {
         arguments.contains("--ui-testing") && arguments.contains(workoutHistoryArgument)
     }
 
+    static let planEditorArgument = "--ui-test-plan-editor"
+
+    static func isPlanEditorRequested(
+        arguments: [String] = ProcessInfo.processInfo.arguments
+    ) -> Bool {
+        arguments.contains("--ui-testing") && arguments.contains(planEditorArgument)
+    }
+
+    /// One routine for the in-workout plan editor: a strength slot with
+    /// warm-ups and a drop set, then a cardio slot with segments. No rests, so
+    /// the rest timer never covers the screen. Two more exercises to switch to.
+    static func seedPlanEditor(in ctx: ModelContext) {
+        func exercise(_ name: String, equipment: String?, timed: Bool = false, cardio: Bool = false)
+            -> Exercise
+        {
+            let exercise = Exercise(name: name, bodyPart: "Chest")
+            exercise.equipmentType = equipment
+            exercise.isTimeBased = timed
+            exercise.isCardio = cardio
+            ctx.insert(exercise)
+            return exercise
+        }
+        var strength = AlternativePrescriptionPayload()
+        strength.sets = 3
+        strength.repMin = 8
+        strength.repMax = 10
+        strength.rir = 2
+        strength.rpe = 8
+        strength.effortModeRaw = EffortMode.single.rawValue
+        strength.warmupSteps = [
+            WarmupStepSnapshot(order: 0, kind: .fixedReps, reps: 12, weight: 20),
+            WarmupStepSnapshot(order: 1, kind: .fixedReps, reps: 6, weight: 40),
+        ]
+        strength.techniques = [
+            TechniquePlanSnapshot(
+                order: 0, type: .dropset, dropPercent: 20, dropCount: 2,
+                appliesToRaw: "lastWorkingSet", dropsetEffortRaw: "amrap")
+        ]
+        var cardio = AlternativePrescriptionPayload()
+        cardio.sets = 1
+        cardio.usesDuration = true
+        cardio.durationMaxSeconds = 1200
+        if let work = try? CardioSegment(kind: .work, durationSeconds: 600),
+            let group = try? CardioSegmentGroup(segments: [work])
+        {
+            cardio.cardioSegments = try? CardioSegmentPlan(groups: [group])
+        }
+        let slots = [
+            (exercise("Fixture Bench", equipment: "Barbell"), strength),
+            (exercise("Fixture Run", equipment: nil, timed: true, cardio: true), cardio),
+        ]
+        let blocks = slots.enumerated().map { order, slot in
+            let item = RoutineExercise(exercise: slot.0, order: 0, setTemplates: [])
+            ctx.insert(item)
+            SlotPlanBundle.apply(slot.1, to: item, in: ctx)
+            return RoutineBlock(order: order, exercises: [item])
+        }
+        ctx.insert(Routine(name: "Plan Fixture", blocks: blocks))
+        _ = exercise("Fixture Row", equipment: "Barbell")
+        _ = exercise("Fixture Plank", equipment: nil, timed: true)
+        try? ctx.save()
+    }
+
     /// One routine, and completed workouts on the days before today, newest first.
     static func seedWorkoutHistory(in ctx: ModelContext) {
         let exercises = (1...exercisesPerWorkout).map { number in

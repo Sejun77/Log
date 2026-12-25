@@ -20,6 +20,7 @@ struct TechniquePlanEditor: View {
     /// editor, which cannot see the change for itself while it is off-screen.
     /// See `AlternativeDraftCommit`.
     var onGraphChange: (() -> Void)? = nil
+    @Environment(\.planEditLimits) private var limits
     @State private var showAdd = false
     @State private var addType: TechniqueType = .dropset
     /// Non-nil drives the "Delete Technique?" confirmation alert. Set by
@@ -49,6 +50,19 @@ struct TechniquePlanEditor: View {
         .sorted { $0.order < $1.order }
     }
 
+    private var workingSetCount: Int {
+        limits?.setCount(prescription.sets) ?? prescription.sets ?? 3
+    }
+
+    /// The sets whose logged drops need `plan` to stay. Always empty outside a
+    /// running workout.
+    private func loggedDropSets(of plan: TechniquePlan) -> Set<Int> {
+        limits?.setsDepending(
+            on: TechniquePlanSnapshot(from: plan),
+            in: sorted.map(TechniquePlanSnapshot.init(from:)),
+            sets: prescription.sets) ?? []
+    }
+
     var body: some View {
         List {
             Section {
@@ -61,26 +75,35 @@ struct TechniquePlanEditor: View {
                         TechniqueParamEditView(
                             plan: plan,
                             siblingTechniques: sorted,
-                            setCount: prescription.sets ?? 3,
+                            loggedDropSets: loggedDropSets(of: plan),
+                            minimumDrops: limits?.minimumDrops(
+                                for: loggedDropSets(of: plan)) ?? 1,
+                            setCount: workingSetCount,
                             onGraphChange: onGraphChange
                         )
                     } label: {
                         TechniquePlanRow(plan: plan)
                     }
                     .swipeActions(allowsFullSwipe: false) {
-                        Button {
-                            if let idx = sorted.firstIndex(where: {
-                                $0.id == plan.id
-                            }) {
-                                pendingDeleteOffsets = IndexSet(integer: idx)
+                        if loggedDropSets(of: plan).isEmpty {
+                            Button {
+                                if let idx = sorted.firstIndex(where: {
+                                    $0.id == plan.id
+                                }) {
+                                    pendingDeleteOffsets = IndexSet(integer: idx)
+                                }
+                            } label: {
+                                Label("Delete", systemImage: "trash")
                             }
-                        } label: {
-                            Label("Delete", systemImage: "trash")
+                            .tint(.red)
                         }
-                        .tint(.red)
                     }
                 }
                 .onMove(perform: movePlans)
+            } footer: {
+                if sorted.contains(where: { !loggedDropSets(of: $0).isEmpty }) {
+                    Text(verbatim: PlanEditLimits.dropsReason)
+                }
             }
             // No section header: the navigation title already says
             // "Techniques", and this screen has exactly one section, so the
@@ -103,7 +126,7 @@ struct TechniquePlanEditor: View {
         .sheet(isPresented: $showAdd) {
             TechniqueTypePickerSheet(
                 existingTechniques: sorted,
-                setCount: prescription.sets ?? 3,
+                setCount: workingSetCount,
                 usesDuration: prescription.usesDuration,
                 isBodyweight: isBodyweight,
                 onPick: { t in addPlan(type: t) }
@@ -450,6 +473,10 @@ private struct TechniqueParamEditView: View {
     @Bindable var plan: TechniquePlan
     /// All techniques on the same prescription (including self), for conflict detection.
     var siblingTechniques: [TechniquePlan] = []
+    /// Sets whose logged drops keep this drop set on them, and the fewest drops
+    /// that still hold every logged one (`PlanEditLimits`).
+    var loggedDropSets: Set<Int> = []
+    var minimumDrops: Int = 1
     /// Working set count from the prescription (used for per-set-index UI and conflict checks).
     var setCount: Int = 3
     /// Forwarded from `TechniquePlanEditor`. This screen is pushed a further
@@ -570,11 +597,13 @@ private struct TechniqueParamEditView: View {
                 Button("Last") {
                     applyIndices([n - 1])
                 }
+                .disabled(!loggedDropSets.isSubset(of: [n - 1]))
                 .frame(maxWidth: .infinity)
                 Divider().frame(height: 20)
                 Button("Clear") {
                     applyIndices([])
                 }
+                .disabled(!loggedDropSets.isEmpty)
                 .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderless)
@@ -601,7 +630,8 @@ private struct TechniqueParamEditView: View {
                     }
                 }
                 .buttonStyle(.borderless)
-                .disabled(conflict != nil && !selected)
+                .disabled(
+                    (conflict != nil && !selected) || loggedDropSets.contains(idx))
             }
 
             if let msg = appliesToErrorMsg {
@@ -611,6 +641,10 @@ private struct TechniqueParamEditView: View {
             }
         } header: {
             Text("Applies to Sets")
+        } footer: {
+            if !loggedDropSets.isEmpty {
+                Text(verbatim: PlanEditLimits.dropsReason)
+            }
         }
     }
 
@@ -648,7 +682,7 @@ private struct TechniqueParamEditView: View {
                         get: { plan.dropCount ?? 1 },
                         set: { plan.dropCount = $0 }
                     ),
-                    in: 1...10
+                    in: minimumDrops...max(10, minimumDrops)
                 )
                 Stepper(
                     "Weight reduction: \(Int(plan.dropPercent ?? 20))%",

@@ -104,6 +104,12 @@ struct SessionPlan: Codable, Equatable {
     /// an unreadable base can't cost the slot its quick edits.
     var basePlan: SessionBasePlan? = nil
 
+    /// P4 — the complete plan the full editor last committed, or nil when it
+    /// changed nothing. Kept apart from `basePlan`, which stays the plan the
+    /// session started with; see `SessionPlanEditing.swift` for the layers.
+    /// Optional and never-throwing for the same reasons as `basePlan`.
+    var editedPlan: SessionEditedPlan? = nil
+
     /// The frozen alternatives, with one representation of "none".
     ///
     /// A nil column, a missing key (an older saved session) and an empty list
