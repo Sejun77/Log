@@ -27,43 +27,41 @@ enum WorkoutResumeService {
     ) -> WorkoutPlan? {
         let source = planInSourceOrder(for: workout, in: context)
         let appState = try? context.fetch(FetchDescriptor<AppState>()).first
-        guard
-            let layout = SessionLayout.decode(
-                appState?.sessionLayoutJSON, workoutID: workout.id)
-        else { return source }
+        let layout = SessionLayout.decode(
+            appState?.sessionLayoutJSON, workoutID: workout.id)
+        if source == nil, layout == nil { return nil }
 
         var plan = source ?? WorkoutPlan(
             routineID: workout.routineID ?? UUID(),
             routineName: workout.routineName ?? "Resumed Workout",
             routineVariantID: workout.routineVariantID, blocks: [])
-        layout.restoreMissing(in: &plan) { slotID, exerciseID in
+        layout?.restoreMissing(in: &plan) { slotID, exerciseID in
             if let item = workout.items.first(where: { $0.routineSlotID == slotID }) {
                 return planExercise(from: item, slotID: slotID, originalExerciseID: exerciseID)
             }
+            // Never logged. The frozen session plan replaces these defaults.
             let match = FetchDescriptor<Exercise>(predicate: #Predicate { $0.id == exerciseID })
-            guard let exercise = try? context.fetch(match).first else { return nil }
-            return planExercise(neverLogged: exercise, slotID: slotID)
+            return (try? context.fetch(match).first)
+                .map { SessionAddedExercise.make($0, slotID: slotID).exercise }
         }
-        layout.apply(to: &plan)
+        appendUnlistedItems(of: workout, to: &plan)
+        layout?.apply(to: &plan)
         return plan.blocks.isEmpty ? source : plan
     }
 
-    /// A slot the routine no longer has and nothing was logged for. Only the
-    /// exercise's own details are filled in; the frozen session plan holds the
-    /// rest.
-    private static func planExercise(neverLogged ex: Exercise, slotID: UUID) -> PlanExercise {
-        PlanExercise(
-            id: ex.id, routineExerciseID: ex.persistentModelID,
-            originalExerciseID: ex.id, currentExerciseID: ex.id,
-            name: ex.name, notes: ex.notes,
-            templates: makeSwapDefaultTemplates(
-                forExerciseID: ex.id, isTimeBased: ex.isTimeBased, setsHint: nil,
-                restBetweenSetsHint: nil, durationMinHint: nil, durationMaxHint: nil),
-            isTimeBased: ex.isTimeBased, routineSlotID: slotID,
-            prescriptionSnapshot: PrescriptionSnapshotPayload(
-                usesDuration: ex.isTimeBased, equipment: ex.equipmentType,
-                setupNotes: ex.setupDefaults),
-            isInRoutine: false)
+    /// A slot with a `WorkoutItem` that neither the routine nor the layout
+    /// lists: its layout was never stored, or can't be read. What was logged
+    /// there is real, so the exercise is shown, at the end.
+    private static func appendUnlistedItems(of workout: Workout, to plan: inout WorkoutPlan) {
+        for item in workout.items {
+            guard let slotID = item.routineSlotID, !plan.slotIDs.contains(slotID),
+                var exercise = planExercise(
+                    from: item, slotID: slotID, originalExerciseID: nil)
+            else { continue }
+            // Routine slots always record their block; an added one has none.
+            exercise.isAdded = item.sourceBlockSlotID == nil
+            plan.insert(exercise)
+        }
     }
 
     @MainActor
@@ -475,7 +473,7 @@ enum WorkoutResumeService {
 
         return PlanExercise(
             id: originalExerciseID ?? ex.id,
-            routineExerciseID: item.persistentModelID,
+            routineExerciseID: nil,
             originalExerciseID: originalExerciseID ?? ex.id,
             currentExerciseID: ex.id,
             name: ex.name,
@@ -494,8 +492,7 @@ enum WorkoutResumeService {
             sourceBlockSlotID: item.sourceBlockSlotID,
             sourceBlockIsSuperset: item.sourceBlockIsSuperset,
             sourceBlockOrder: item.sourceBlockOrder,
-            sourceExerciseOrderInBlock: item.sourceExerciseOrderInBlock,
-            isInRoutine: false
+            sourceExerciseOrderInBlock: item.sourceExerciseOrderInBlock
         )
     }
 }

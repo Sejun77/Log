@@ -38,6 +38,9 @@ struct SessionLayout: Codable, Equatable {
             var sourceBlockOrder: Int?
             /// Each slot's own exercise (before any switch), like `slotIDs`.
             var exerciseIDs: [UUID]
+            /// True for an exercise added during the session (P6), always a
+            /// block of its own. Nil in older layouts, which had none.
+            var isAdded: Bool?
         }
 
         init(slotIDs: [UUID], details: Details? = nil) {
@@ -56,7 +59,8 @@ struct SessionLayout: Codable, Equatable {
                     sourceBlockSlotID: source?.sourceBlockSlotID,
                     sourceBlockIsSuperset: source?.sourceBlockIsSuperset,
                     sourceBlockOrder: source?.sourceBlockOrder,
-                    exerciseIDs: block.exercises.map(\.originalExerciseID)))
+                    exerciseIDs: block.exercises.map(\.originalExerciseID),
+                    isAdded: source?.isAdded == true ? true : nil))
         }
 
         /// Unreadable details cost only the details.
@@ -160,9 +164,9 @@ struct SessionLayout: Codable, Equatable {
 
     // MARK: Applying to a rebuilt plan
 
-    /// Puts back the exercises this layout lists and `plan` has lost, because
-    /// they (or the whole routine) were removed from the routine during the
-    /// session. `exercise` builds one for a slot, or nil when it no longer can
+    /// Puts back the exercises this layout lists and `plan` doesn't have: ones
+    /// added during the session (P6), and ones the routine lost during it, or
+    /// all of them when the routine itself was deleted. `exercise` builds one for a slot, or nil when it no longer can
     /// (the exercise itself was deleted).
     ///
     /// Only a block that lost something is rebuilt, as the session had it: its
@@ -182,6 +186,7 @@ struct SessionLayout: Codable, Equatable {
                 let existing = plan.blocks.lazy.flatMap(\.exercises)
                     .first { $0.routineSlotID == slotID }
                 guard var member = existing ?? exercise(slotID, exerciseID) else { continue }
+                member.isAdded = details.isAdded ?? false
                 member.sourceBlockSlotID = details.sourceBlockSlotID
                 member.sourceBlockIsSuperset = details.sourceBlockIsSuperset
                 member.sourceBlockOrder = details.sourceBlockOrder

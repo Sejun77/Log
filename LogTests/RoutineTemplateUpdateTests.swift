@@ -229,9 +229,9 @@ final class RoutineTemplateUpdateTests: SwiftDataTestHarness {
         hasPlanEdits: Bool = false,
         save: ModelContextSave.Save = ModelContextSave.live
     ) throws {
-        let request = RoutineTemplateUpdate.SlotRequest(
+        let request = try XCTUnwrap(RoutineTemplateUpdate.SlotRequest(
             planExercise: s.planEx, sessionPlan: s.plan,
-            hasPlanEdits: hasPlanEdits)
+            hasPlanEdits: hasPlanEdits))
         let selected = RoutineTemplateUpdate.pendingChanges(for: [request])
             .filter { $0.kind == .replacement ? applySwaps : applyPlanEdits }
         try RoutineTemplateUpdate.apply(
@@ -1421,9 +1421,9 @@ final class RoutineTemplateUpdateTests: SwiftDataTestHarness {
         edited.repMax = 14
         edited.slotNotes = "B: edited"
 
-        let request = RoutineTemplateUpdate.SlotRequest(
+        let request = try XCTUnwrap(RoutineTemplateUpdate.SlotRequest(
             planExercise: s.planEx, sessionPlan: s.plan,
-            hasPlanEdits: sessionPlanHasEdits(s.plan, for: s.planEx))
+            hasPlanEdits: sessionPlanHasEdits(s.plan, for: s.planEx)))
         let rows = RoutineTemplateUpdate.pendingChanges(for: [request])
         XCTAssertEqual(rows.map(\.kind), [.replacement, .planChanges])
         let selected = rows.filter {
@@ -1612,7 +1612,7 @@ final class RoutineTemplateUpdateTests: SwiftDataTestHarness {
         var s0 = try start(f.routine, slot: 0)
         var s1 = try start(f.routine, slot: 1)
         func requests() -> [RoutineTemplateUpdate.SlotRequest] {
-            [s0, s1].map {
+            [s0, s1].compactMap {
                 RoutineTemplateUpdate.SlotRequest(
                     planExercise: $0.planEx, sessionPlan: $0.plan,
                     hasPlanEdits: sessionPlanHasEdits($0.plan, for: $0.planEx))
@@ -1630,7 +1630,7 @@ final class RoutineTemplateUpdateTests: SwiftDataTestHarness {
         XCTAssertEqual(rows.map(\.kind), [.replacement, .planChanges, .planChanges])
         XCTAssertEqual(rows.map(\.routineExerciseID),
                        [s0.planEx.routineExerciseID, s0.planEx.routineExerciseID,
-                        s1.planEx.routineExerciseID])
+                        s1.planEx.routineExerciseID].compactMap { $0 })
     }
 
     /// Bench → B (replacement only) plus the other slot's plan: exactly those
@@ -1643,7 +1643,7 @@ final class RoutineTemplateUpdateTests: SwiftDataTestHarness {
         switchSlot(&s0, from: f.a, to: f.b, via: try preparedChoice(s0, for: f.b))
         s0.plan.sets = 6
         s1.plan.sets = 5
-        let requests = [s0, s1].map {
+        let requests = [s0, s1].compactMap {
             RoutineTemplateUpdate.SlotRequest(
                 planExercise: $0.planEx, sessionPlan: $0.plan,
                 hasPlanEdits: sessionPlanHasEdits($0.plan, for: $0.planEx))
@@ -1848,8 +1848,8 @@ final class RoutineTemplateUpdateTests: SwiftDataTestHarness {
         s.plan.sets = 6
 
         let fresh = ModelContext(container)
-        let request = RoutineTemplateUpdate.SlotRequest(
-            planExercise: s.planEx, sessionPlan: s.plan, hasPlanEdits: true)
+        let request = try XCTUnwrap(RoutineTemplateUpdate.SlotRequest(
+            planExercise: s.planEx, sessionPlan: s.plan, hasPlanEdits: true))
         let selected = Set(RoutineTemplateUpdate.pendingChanges(for: [request]))
 
         XCTAssertThrowsError(try RoutineTemplateUpdate.apply(

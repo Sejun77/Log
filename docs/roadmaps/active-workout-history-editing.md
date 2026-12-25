@@ -1,6 +1,6 @@
 # Log — Active Workout and History Editing Roadmap
 
-**Status:** P0 and P0.1 merged into `main` (merge `57e171f`), P1 merged (merge `c14d786`), 2026-12-24; P2 and P2.1 merged (merge `68a3cb0`), 2026-12-24. P3 merged (merge `57124e9`), 2026-12-24. **Milestone 1 complete.** P4 merged (merge `e442c36`), 2026-12-25. P5 merged (merge `bafe468`), 2026-12-25. Milestone 2 in progress; P6 not started.  
+**Status:** P0 and P0.1 merged into `main` (merge `57e171f`), P1 merged (merge `c14d786`), 2026-12-24; P2 and P2.1 merged (merge `68a3cb0`), 2026-12-24. P3 merged (merge `57124e9`), 2026-12-24. **Milestone 1 complete.** P4 merged (merge `e442c36`), 2026-12-25. P5 merged (merge `bafe468`), 2026-12-25. Milestone 2 in progress. P6 on `feature/p6-add-session-exercises`: slices 1 (session-only exercise foundation) and 2 (Add Exercise UI, removing empty additions) done, not merged.  
 **Last consolidated:** 2026-12-24  
 **Source:** User-approved product decisions and Claude's read-only architecture audit.  
 **Purpose:** Durable source of truth for implementation, independent of chat context.
@@ -25,7 +25,7 @@
 - Treat supersets as indivisible movable units with fixed membership and internal exercise order. Superset Jump should target the group's appropriate current round.
 - Provide independent Jump to Exercise navigation without changing order, wiping drafts, or resetting logged sets. Jumping while rest runs preserves the timer; logging another set replaces the existing timer/notification/Live Activity with the new appropriate rest timer.
 - Add exercises mid-workout; choose an insertion position (default after current exercise/superset), never splitting a superset. Allow full plan configuration. The new exercise is session-only by default and can optionally be added to the routine at Finish.
-- Do not allow removing an exercise in an active workout; provide Skip and Unskip. During session distinguish untouched versus explicitly skipped. At Finish, zero logged sets => **Skipped** regardless of whether explicitly skipped; some but fewer-than-planned sets => **Partially Completed**; all prescribed sets => **Completed**. Preserve logged sets on skip. Do not offer removing skipped exercises from the saved routine.
+- Do not allow removing an exercise in an active workout; provide Skip and Unskip. **Exception (approved 2026-12-25):** an exercise added during the workout may be removed while it has no logged sets of any kind (working, warm-up or drop), to undo a mistaken addition. It then doesn't appear in History. During session distinguish untouched versus explicitly skipped. At Finish, zero logged sets => **Skipped** regardless of whether explicitly skipped; some but fewer-than-planned sets => **Partially Completed**; all prescribed sets => **Completed**. Preserve logged sets on skip. Do not offer removing skipped exercises from the saved routine.
 - Keep skipped exercises in their original final session position in History (do not move to bottom). Workout overall remains Completed when user chooses Finish Anyway.
 - Allow Finish at any point. When unfinished exercises exist, show nonblocking confirmation/counts with Return to Workout and Finish Anyway.
 - Prevent reducing the prescribed working-set count below retained logged working sets. Handle warm-up/technique-generated sets according to their respective structures, not by blindly counting all sets.
@@ -163,7 +163,7 @@ Checklist values indicate completion only when implementation and appropriate ve
 | P3 | Merged | `70207cd`, presentation fix `c93f5e7`; merge `57124e9` (pushed) | 2026-12-24: `WorkoutFinalizerTests` 14 (new) plus 34 related classes (lifecycle, History, summary, grouping, analytics, prefill, CSV, switch, resume, session plans, localization): 782 tests pass in Debug. With `-O` (whole module), 10 classes: 138 pass. Debug and Release Simulator builds succeed. Presentation fix: `HistoryItemStatusLabelTests` 6 (new) with 6 related classes, 183 pass in Debug; 20 pass with `-O`; both builds succeed. | See P3 notes below |
 | P4 | Merged | slice 1 `b85ed4a`, slice 2 `47aae03`; merge `e442c36` (pushed) | 2026-12-25: `SessionPlanEditingTests` 23 (new). Full `LogTests` (2,942 tests, 1 opt-in skip): 0 failures in Debug and with `-O`, run one after the other; `MainThreadStallMonitorTests.test_recordsALongPass`, which failed under parallel load in slice 1, passes in both. `PlanEditorTests` (5 UI tests) pass on disposable Simulators. Debug and Release Simulator builds succeed. | See P4 slice 1 and slice 2 notes below |
 | P5 | Merged | slice 1 `a3a5c3d`, slice 2 `19dff5d`; merge `bafe468` (pushed) | 2026-12-25: `SessionLayoutTests` 31 (new). Full `LogTests` (2,974 tests, 1 opt-in skip): 0 failures in Debug and with `-O`, run one after the other. UI tests on disposable Simulators: `SessionLayoutUITests` 4 (new) and `PlanEditorTests` 5 pass. Debug and Release Simulator builds succeed. | See P5 slice 1 and slice 2 notes below |
-| P6 | Not started | — | — | |
+| P6 | Slices 1 and 2 done, not merged | `feature/p6-add-session-exercises`; slice 1 `bb5221e` | 2026-12-25: `SessionAddedExerciseTests` 24 (new). Full `LogTests` (2,998 tests, 1 opt-in skip): 0 failures in Debug and with `-O`, run one after the other. UI tests on disposable Simulators: `SessionLayoutUITests` 6 (2 new) and `PlanEditorTests` 5 pass. Debug and Release Simulator builds succeed. | See P6 slice 1 and slice 2 notes below |
 | P7 | Not started | — | — | |
 | P8 | Not started | — | — | |
 | P9 | Not started | — | — | |
@@ -425,6 +425,46 @@ Checklist values indicate completion only when implementation and appropriate ve
   - Sessions stored by slice 1 (never released) have no block details; removed exercises aren't restored for them.
   - An unsaved change of the current exercise alone also shows the "Exercise list changes" banner.
   - Not installed on a device.
+
+### P6 slice 1 notes: session-only exercises, no UI (2026-12-25)
+
+- **Representation** (`SessionAddedExercise.swift`): an added exercise is an ordinary `PlanExercise` with a new slot ID, `isAdded == true` and no routine link. `PlanExercise.routineExerciseID` is now optional: nil means the routine has no such slot (added, or removed from the routine during the workout), and Save Routine Changes builds no request for it. No `RoutineExercise` is created, and there is no SwiftData schema change. Each addition gets its own slot, so the same exercise can be added more than once.
+- **Persistence:** the P5 layout JSON records the slot, position, exercise and `isAdded`; `SessionPlan.basePlan` holds its complete plan. `isAdded` is written only for added exercises, and older layouts read as having none.
+- **Defaults:** those of Reset Plan, which match a slot newly added to a routine (pinned by a test for strength, timed and cardio). A complete plan can be passed instead and goes through the prepared-alternative path, which leaves out what the exercise can't use.
+- **Insertion:** `WorkoutPlan.insert` adds a block of its own, after the current exercise or its superset by default, or at any position. It never lands inside a superset. The exercise on screen stays unless the caller asks to go to the new one (`addExercise(goTo:)`).
+- **Everything else is shared:** logging, drafts, last-performance prefill, rest, Edit Plan, the full editor, switching, skip, reorder and jump are all keyed by slot. Set logging has no new writes.
+- **Resume:** `restoreMissing` rebuilds added exercises as it does ones the routine lost. If the layout is missing or unreadable, a slot that has a `WorkoutItem` is still shown, at the end. This also covers older sessions whose exercise had been removed from the routine.
+- **Finish / Discard:** the finalizer needed no change: every added exercise gets an item, its final plan, status, order and set sequence, even with no sets. Discard removes only the workout.
+- **Failed saves:** the exercise stays in memory, the unsaved banner names what is unsaved, Retry stores it, and Save & Exit is blocked meanwhile.
+- **Related fix:** switching an exercise no longer unlocks the replaced one in the library while another slot still uses it.
+- **Seen on screen** (disposable Simulators, temporary buttons calling the real `addExercise`):
+  - defaults, the exercise on screen kept, a logged set with the exercise's own rest;
+  - the same exercise added twice as separate slots; order and sets after a relaunch;
+  - the full editor and a Keep switch on an added exercise, kept after a relaunch;
+  - Finish, and History with order, "Partially Completed" and "Skipped".
+- **Tests only:** complete plans and cardio segments, failed saves, damaged data, Discard.
+- **P8 must:** offer `isAdded` exercises for the routine, not merely those with no routine link.
+- **Remaining:**
+  - If the layout data is damaged, an added exercise with nothing logged is lost, and a logged one returns at the end.
+  - An added exercise deleted from the library can't be shown again after a relaunch (as for any exercise); its logged sets stay in the workout.
+  - Not installed on a device.
+
+### P6 slice 2 notes: Add Exercise and removing additions (2026-12-25)
+
+- **Add Exercise** (exercise menu → `AddExerciseSheet`): the library list, then the position, then Add. Cancel, Back or a swipe down changes nothing.
+  - **Position:** "At the Beginning", or after any exercise. A superset is one row, "After Row + Curl", so there is no position inside it. After the current exercise or its superset is preselected and labeled "Current exercise".
+  - **After adding:** the new exercise is shown. "Edit Plan After Adding" (off by default) opens the full editor on it directly. Otherwise the Plan card does, as for any exercise.
+  - **Picker:** `ExercisePickerList` is the search list taken out of `ExercisePickerSingle`, which still wraps it for Switch Exercise and alternatives.
+- **Removing** (approved exception, section 2.1): only an added exercise with no logged set of any kind.
+  - **Where:** Remove Exercise in the menu, with a confirmation, or a swipe in Jump to Exercise. The routine's exercises don't offer it. With logged sets it is disabled and says "Undo its logged sets first."
+  - **How:** `SessionAddedExercise.remove` checks the stored sets again, then in one save deletes the slot from the layout, its plan, and the empty `WorkoutItem` that a switch or an undone set leaves. The library exercise and the routine aren't touched.
+  - **Selection:** the exercise on screen stays. If it is the one removed, the next one is shown, or the previous one at the end.
+  - **Failure:** everything is rolled back and "Couldn’t Remove Exercise" says it is still in the workout. Trying again is the retry. A failed addition keeps the exercise in memory with the unsaved banner and Retry.
+- **Related fix:** Save in the full plan editor now stores the plan at once. It used to wait until the sheet had finished closing, so an app killed right after Save lost the edit. Found by the new UI test; it applied to P4's Edit Full Plan too.
+- **Seen on screen** (disposable Simulators): adding from inside a superset with the rest still running, editing the plan, and both after a relaunch; Cancel; the same exercise added again; menu and swipe removal; no Remove for the routine's exercise, and a disabled one after logging; History without the removed exercises.
+- **Tests only:** failed additions and removals, and their alert and banner.
+- **Observed, not part of P6:** after a relaunch the workout often doesn't open by itself; Resume workout opens it. Merged `main` (`b6764af`) behaves the same (7 relaunches each: none opened by itself, all resumed by tapping). Once, during a slow launch, tapping Resume did nothing either; it didn't recur in 15 more relaunches. Worth a separate look at `RootTabView` / `RoutinesView` resume navigation.
+- **Remaining:** not installed on a device.
 
 ## 8. Agent handoff rules
 

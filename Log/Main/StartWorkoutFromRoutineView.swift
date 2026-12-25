@@ -436,7 +436,10 @@ struct PlanExercise: Identifiable {
     var id: UUID
 
     // NEW — original & current
-    var routineExerciseID: PersistentIdentifier
+    /// The routine's slot, for Save Routine Changes. Nil when the routine has
+    /// none: an exercise added during the workout (P6), or one removed from the
+    /// routine meanwhile.
+    var routineExerciseID: PersistentIdentifier?
     var originalExerciseID: UUID
     var currentExerciseID: UUID
 
@@ -484,9 +487,9 @@ struct PlanExercise: Identifiable {
     var sourceBlockOrder: Int? = nil
     var sourceExerciseOrderInBlock: Int? = nil
 
-    /// False when the routine no longer has this slot (P5: removed during the
-    /// workout, or the routine is gone), so nothing offers to save to it.
-    var isInRoutine: Bool = true
+    /// Added during this workout (P6), as opposed to one the routine had when
+    /// it started. See `SessionAddedExercise`.
+    var isAdded: Bool = false
 }
 
 struct PlanBlock: Identifiable {

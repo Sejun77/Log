@@ -4,6 +4,39 @@
     "" : {
 
     },
+    "Adds to this workout only. Your routine isn’t changed." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 운동 세션에만 추가됩니다. 루틴은 변경되지 않습니다."
+          }
+        }
+      }
+    },
+    "At the Beginning" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "맨 앞"
+          }
+        }
+      }
+    },
+    "After %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 다음"
+          }
+        }
+      }
+    },
     "Can’t Save This Plan" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -110,12 +143,34 @@
         }
       }
     },
+    "Couldn’t Remove Exercise" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "운동을 제거하지 못했습니다"
+          }
+        }
+      }
+    },
     "Couldn’t Save Workout" : {
       "localizations" : {
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "운동을 저장하지 못했습니다"
+          }
+        }
+      }
+    },
+    "Current exercise" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "현재 운동"
           }
         }
       }
@@ -127,6 +182,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "전체 플랜 편집"
+          }
+        }
+      }
+    },
+    "Edit Plan After Adding" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "추가 후 플랜 편집"
           }
         }
       }
@@ -159,6 +225,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "그래도 나가기"
+          }
+        }
+      }
+    },
+    "It’s removed from this workout only." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 운동 세션에서만 제거됩니다."
           }
         }
       }
@@ -271,6 +348,39 @@
         }
       }
     },
+    "Remove Exercise" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "운동 제거"
+          }
+        }
+      }
+    },
+    "Position" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "위치"
+          }
+        }
+      }
+    },
+    "Remove %@?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 운동을 제거할까요?"
+          }
+        }
+      }
+    },
     "Reorder Exercises" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -367,6 +477,17 @@
         }
       }
     },
+    "The change couldn’t be saved, so the exercise is still in the workout. You can try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "변경 사항을 저장하지 못해 운동이 그대로 남아 있습니다. 다시 시도할 수 있습니다."
+          }
+        }
+      }
+    },
     "They’ll be lost if the app closes." : {
       "localizations" : {
         "ko" : {
@@ -384,6 +505,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "기록한 드롭 세트 뒤에 세트를 추가하려면 전체 플랜 편집을 사용하세요."
+          }
+        }
+      }
+    },
+    "Undo its logged sets first." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기록한 세트를 먼저 취소하세요."
           }
         }
       }

@@ -8,39 +8,13 @@ struct ExercisePickerSingle: View {
     var onPick: (Exercise?) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var search = ""
-
-    private var filtered: [Exercise] {
-        guard !search.isEmpty else { return exercises }
-        return exercises.filter {
-            $0.name.localizedCaseInsensitiveContains(search)
-        }
-    }
 
     var body: some View {
         NavigationStack {
-            List(filtered) { ex in
-                Button(ex.name) {
-                    onPick(ex)
-                    dismiss()
-                }
+            ExercisePickerList(exercises: exercises) { ex in
+                onPick(ex)
+                dismiss()
             }
-            // `.always` pins the search bar visible the moment the picker
-            // opens — matches every other `.searchable` surface in the app.
-            .searchable(
-                text: $search,
-                placement: .navigationBarDrawer(displayMode: .always),
-                prompt: "Search"
-            )
-            // Shared submit policy: pressing Search with non-empty text resigns
-            // focus. `.onSubmit(of: .search)` does NOT fire on an empty submit
-            // (e.g. after typing then deleting back to empty, even though the
-            // system Search key looks enabled), so the keyboard Done button
-            // below is the reliable dismissal path for that case.
-            .onSubmit(of: .search) { dismissKeyboard() }
-            // The search field is the only text input here, so the strip only
-            // ever shows for search — no gating needed.
-            .keyboardDismissStrip()
             .navigationTitle("Pick Exercise")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -51,6 +25,43 @@ struct ExercisePickerSingle: View {
                 }
             }
         }
+    }
+}
+
+/// The searchable library list, for a caller's own navigation stack.
+struct ExercisePickerList: View {
+    let exercises: [Exercise]
+    var onPick: (Exercise) -> Void
+
+    @State private var search = ""
+
+    private var filtered: [Exercise] {
+        guard !search.isEmpty else { return exercises }
+        return exercises.filter {
+            $0.name.localizedCaseInsensitiveContains(search)
+        }
+    }
+
+    var body: some View {
+        List(filtered) { ex in
+            Button(ex.name) { onPick(ex) }
+        }
+        // `.always` pins the search bar visible the moment the picker
+        // opens — matches every other `.searchable` surface in the app.
+        .searchable(
+            text: $search,
+            placement: .navigationBarDrawer(displayMode: .always),
+            prompt: "Search"
+        )
+        // Shared submit policy: pressing Search with non-empty text resigns
+        // focus. `.onSubmit(of: .search)` does NOT fire on an empty submit
+        // (e.g. after typing then deleting back to empty, even though the
+        // system Search key looks enabled), so the keyboard Done button
+        // below is the reliable dismissal path for that case.
+        .onSubmit(of: .search) { dismissKeyboard() }
+        // The search field is the only text input here, so the strip only
+        // ever shows for search — no gating needed.
+        .keyboardDismissStrip()
     }
 }
 

@@ -821,9 +821,11 @@ enum RoutineTemplateUpdate {
 
 extension RoutineTemplateUpdate.SlotRequest {
     /// Assemble a request from the active workout's state for one slot.
-    init(planExercise: PlanExercise, sessionPlan: SessionPlan?, hasPlanEdits: Bool) {
+    /// Nil for an exercise the routine has no slot for: nothing to write to.
+    init?(planExercise: PlanExercise, sessionPlan: SessionPlan?, hasPlanEdits: Bool) {
+        guard let routineExerciseID = planExercise.routineExerciseID else { return nil }
         self.init(
-            routineExerciseID: planExercise.routineExerciseID,
+            routineExerciseID: routineExerciseID,
             originalExerciseID: planExercise.originalExerciseID,
             currentExerciseID: planExercise.currentExerciseID,
             sessionPlan: sessionPlan,
