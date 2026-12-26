@@ -58,6 +58,10 @@ enum WorkoutLifecycleService {
     /// final prescriptions, every exercise's item and status, exercise order,
     /// set sequence). It runs inside the same save, so a failed Finish rolls
     /// it back with the completion and nothing of it is left half-written.
+    ///
+    /// P8: `routineUpdate` writes the routine changes chosen at Finish in that
+    /// same save. Either the workout is finished, recorded and the routine
+    /// updated, or none of it happened and a retry starts from the same state.
     @discardableResult
     static func finish(
         workout: Workout?,
@@ -66,6 +70,7 @@ enum WorkoutLifecycleService {
         now: Date = Date(),
         save: ModelContextSave.Save = ModelContextSave.live,
         history: HistoryRevision = .shared,
+        routineUpdate: RoutineTemplateUpdate.Prepared? = nil,
         finalize: (() -> Void)? = nil
     ) throws -> Date? {
         // Finalizing reads (and may replace) the items' sets and snapshots.
@@ -74,14 +79,16 @@ enum WorkoutLifecycleService {
         if finalize != nil, let workout {
             loadCascade(of: workout)
         }
-        try ModelContextSave.atomically(
-            in: ctx, save: save,
-            refreshing: finalize == nil
-                ? [Workout.self, AppState.self]
-                : [Workout.self, WorkoutItem.self, SetLog.self,
-                   PlannedPrescriptionSnapshot.self, AppState.self, Exercise.self]
-        ) {
+        var refreshed: [any PersistentModel.Type] = finalize == nil
+            ? [Workout.self, AppState.self]
+            : [Workout.self, WorkoutItem.self, SetLog.self,
+               PlannedPrescriptionSnapshot.self, AppState.self, Exercise.self]
+        if routineUpdate != nil {
+            refreshed += RoutineTemplateUpdate.Prepared.refreshedTypes
+        }
+        try ModelContextSave.atomically(in: ctx, save: save, refreshing: refreshed) {
             finalize?()
+            routineUpdate?.write(in: ctx)
             workout?.completedAt = now
             clearActiveAppState(appState)
         }

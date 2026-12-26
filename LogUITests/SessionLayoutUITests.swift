@@ -120,6 +120,7 @@ final class SessionLayoutUITests: ActiveWorkoutUITestCase {
         assertUnfinishedAlert(partial: 0, skipped: 3)
         shot("finish from the first exercise")
         finishAnyway(partial: 0, skipped: 3)
+        finishThisWorkoutOnly(offered: "Exercise Order")
         let history = app.tabBars.buttons["History"]
         XCTAssertTrue(history.waitForExistence(timeout: 30))
         history.tap()
@@ -187,6 +188,79 @@ final class SessionLayoutUITests: ActiveWorkoutUITestCase {
         // The routine still has 2 sets: nothing was saved to it.
         startWorkout()
         XCTAssertTrue(text("Logged 0/2 sets").waitForExistence(timeout: 10))
+    }
+
+    /// Saving the chosen changes finishes the workout and updates the routine.
+    func test_saveSelectedChangesFinishesAndUpdatesTheRoutine() {
+        editBenchToThreeSets()
+        choose("Finish Workout")
+        finishAnyway(partial: 0, skipped: 4)
+        XCTAssertTrue(app.navigationBars["Save Routine Changes"].waitForExistence(timeout: 10))
+        app.buttons["Save Selected Changes"].firstMatch.tap()
+        XCTAssertTrue(startRow.waitForExistence(timeout: 30), "The workout didn't finish.")
+        startWorkout()
+        XCTAssertTrue(text("Logged 0/3 sets").waitForExistence(timeout: 10))
+        shot("next workout with the saved sets")
+    }
+
+    /// All the choices at once: part of a plan, the order and one of two
+    /// additions, with their previews, after the unfinished alert.
+    func test_choosingPartsOrderAndAdditions() {
+        editBenchPlan(effort: true)
+        pickToAdd("Fixture Squat")
+        app.navigationBars.buttons["Add"].tap()
+        assertOn("Exercise 2 of 4")
+        pickToAdd("Fixture Curl")
+        positionRow("At the Beginning").tap()
+        app.navigationBars.buttons["Add"].tap()
+        assertOn("Exercise 1 of 5")
+        choose("Reorder Exercises")
+        drag("Fixture Row", above: "Fixture Bench")
+        app.navigationBars.buttons["Save"].tap()
+
+        choose("Finish Workout")
+        finishAnyway(partial: 0, skipped: 6)
+        XCTAssertTrue(app.navigationBars["Save Routine Changes"].waitForExistence(timeout: 10))
+        shot("defaults")
+        let plan = check("Fixture Bench plan changes")
+        let order = check("Exercise Order")
+        XCTAssertEqual(plan.value as? String, "Selected")
+        XCTAssertEqual(order.value as? String, "Not selected")
+
+        app.buttons["Choose parts of Fixture Bench plan changes"].firstMatch.tap()
+        let effort = check("Effort")
+        XCTAssertTrue(effort.waitForExistence(timeout: 5))
+        effort.tap()
+        XCTAssertEqual(plan.value as? String, "Partly selected")
+        shot("parts")
+
+        tapVisible(order)
+        XCTAssertEqual(order.value as? String, "Selected")
+        XCTAssertTrue(order.label.contains("1. Fixture Row + Fixture Curl"), order.label)
+        XCTAssertTrue(order.label.contains("2. Fixture Bench"), order.label)
+        let squat = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Fixture Squat'")).firstMatch
+        tapVisible(squat)
+        XCTAssertEqual(squat.value as? String, "Selected")
+        XCTAssertTrue(squat.label.contains("After Fixture Bench"), squat.label)
+        XCTAssertTrue(order.label.contains("3. Fixture Squat (new)"), order.label)
+        let curl = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Fixture Curl'")).firstMatch
+        XCTAssertEqual(curl.value as? String, "Not selected")
+        XCTAssertTrue(curl.label.contains("At the Beginning"), curl.label)
+        shot("order and additions")
+
+        app.buttons["Save Selected Changes"].firstMatch.tap()
+        XCTAssertTrue(startRow.waitForExistence(timeout: 30), "The workout didn't finish.")
+        startWorkout()
+        choose("Jump to Exercise")
+        XCTAssertEqual(
+            rowOrder(),
+            ["Fixture Row", "Fixture Curl", "Fixture Bench", "Fixture Squat", "Fixture Squat"])
+        XCTAssertTrue(row("Fixture Bench").label.contains("0/3"), row("Fixture Bench").label)
+        shot("the routine afterwards")
+        row("Fixture Bench").tap()
+        XCTAssertTrue(
+            app.buttons.matching(NSPredicate(format: "label CONTAINS 'RIR 2'")).firstMatch
+                .waitForExistence(timeout: 5), "The unchecked effort was saved.")
     }
 
     /// Nothing left to do: the old dialog, without the alert.
@@ -306,6 +380,7 @@ final class SessionLayoutUITests: ActiveWorkoutUITestCase {
         assertOn("Exercise 1 of 4")
         choose("Finish Workout")
         finishAnyway(partial: 1, skipped: 4)
+        finishThisWorkoutOnly(offered: "Fixture Curl")
         let history = app.tabBars.buttons["History"]
         XCTAssertTrue(history.waitForExistence(timeout: 30))
         history.tap()
@@ -321,15 +396,35 @@ final class SessionLayoutUITests: ActiveWorkoutUITestCase {
 
     // MARK: - Helpers
 
-    private func editBenchToThreeSets() {
+    private func editBenchToThreeSets() { editBenchPlan() }
+
+    /// 3 sets instead of 2 and, with `effort`, another RIR than 2.
+    private func editBenchPlan(effort: Bool = false) {
         let plan = app.cells.buttons.matching(NSPredicate(format: "label CONTAINS 'sets'")).firstMatch
         XCTAssertTrue(plan.waitForExistence(timeout: 10))
         plan.tap()
-        let sets = app.steppers["Sets: 2"].firstMatch
-        XCTAssertTrue(sets.waitForExistence(timeout: 10))
-        sets.buttons.element(boundBy: 1).tap()
+        let stepper = app.steppers["Sets: 2"].firstMatch
+        XCTAssertTrue(stepper.waitForExistence(timeout: 10))
+        stepper.buttons.element(boundBy: 1).tap()
+        if effort {
+            let rir = app.steppers.matching(NSPredicate(format: "label CONTAINS 'RIR'")).firstMatch
+            tapVisible(rir.buttons.element(boundBy: 0))
+        }
         app.navigationBars["Edit Plan"].buttons["Close"].firstMatch.tap()
         XCTAssertTrue(text("Logged 0/3 sets").waitForExistence(timeout: 10))
+    }
+
+    /// A new order or an added exercise alone opens the sheet, unchecked.
+    private func finishThisWorkoutOnly(offered title: String) {
+        XCTAssertTrue(app.navigationBars["Save Routine Changes"].waitForExistence(timeout: 10))
+        XCTAssertEqual(check(title).value as? String, "Not selected")
+        XCTAssertFalse(app.buttons["Save Selected Changes"].firstMatch.isEnabled)
+        app.buttons["Finish This Workout Only"].firstMatch.tap()
+    }
+
+    /// A row of the Save Routine Changes sheet: its title, then its caption.
+    private func check(_ title: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
     }
 
     private func pickToAdd(_ name: String) {

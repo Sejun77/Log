@@ -186,10 +186,20 @@ enum SessionPrescription {
     static func effective(
         session: SessionPlan?, exercise: PlanExercise
     ) -> AlternativePrescriptionPayload {
-        guard let session else { return SlotPlanBundle.switchTimePlan(of: exercise) }
+        effective(
+            session: session, start: SlotPlanBundle.switchTimePlan(of: exercise),
+            startFields: SlotPlanBundle.sessionBaseline(of: exercise))
+    }
+
+    /// The same, from the slot's starting plan (`switchTimePlan`) and its
+    /// quick fields (`sessionBaseline`).
+    static func effective(
+        session: SessionPlan?, start: AlternativePrescriptionPayload, startFields: SessionPlan
+    ) -> AlternativePrescriptionPayload {
+        guard let session else { return start }
         let edited = session.editedPlan?.prescription
-        let base = edited ?? SlotPlanBundle.switchTimePlan(of: exercise)
-        let baseline = edited.map(quickFields(of:)) ?? SlotPlanBundle.sessionBaseline(of: exercise)
+        let base = edited ?? start
+        let baseline = edited.map(quickFields(of:)) ?? startFields
         var result = SlotPlanBundle.overlaying(session, over: baseline, onto: base)
 
         // A quick RIR/RPE change over a slot whose stored mode says "none" is a

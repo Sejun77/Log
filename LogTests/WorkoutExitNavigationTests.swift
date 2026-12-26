@@ -26,7 +26,7 @@ final class WorkoutExitNavigationTests: XCTestCase {
     private let allExits: [(name: String, exit: WorkoutExit)] = [
         ("Finish", .finished(.finishOnly)),
         ("Finish This Workout Only", .finished(.finishOnly)),
-        ("Save Selected Changes", .finished(.saveSelected([]))),
+        ("Save Selected Changes", .finished(.saveSelected(.init()))),
         ("Save & Exit", .savedAndExited),
         ("Discard", .discarded),
     ]
@@ -75,7 +75,7 @@ final class WorkoutExitNavigationTests: XCTestCase {
 
     func test_saveSelectedChanges_returnsToRoutinesRoot() {
         XCTAssertEqual(
-            workoutExitNavigation(for: .finished(.saveSelected([]))),
+            workoutExitNavigation(for: .finished(.saveSelected(.init()))),
             .returnToRoutinesRoot)
     }
 

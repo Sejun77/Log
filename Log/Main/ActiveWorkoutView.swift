@@ -3327,25 +3327,27 @@ struct ActiveWorkoutView: View {
             WorkoutFinalizer.unfinished(
                 in: $0, plan: plan, sessionPlans: sessionPlans, ctx: ctx)
         } ?? .init()
-        let rows = routineChangeRows(
-            requests: routineTemplateRequests(
-                exercises: plan.blocks.flatMap(\.exercises),
-                sessionPlans: sessionPlans),
-            exercises: plan.blocks.flatMap(\.exercises),
-            originalName: { fetchExercise(by: $0)?.name })
+        let changes = routineChanges()
         switch nextFinishStep(
-            hasUnfinished: !unfinished.isEmpty, hasRoutineChanges: !rows.isEmpty,
+            hasUnfinished: !unfinished.isEmpty, hasRoutineChanges: !changes.isEmpty,
             finishAnyway: finishAnyway)
         {
         case .confirmUnfinished:
             unfinishedExercises = unfinished
         case .chooseRoutineChanges:
-            routineChangesSheet = RoutineChangesPresentation(rows: rows)
+            routineChangesSheet = changes
         case .confirm:
             showFinishConfirm = true
         case .finish:
             pendingFinish = .finishOnly
         }
+    }
+
+    /// What the Save Routine Changes sheet offers right now. Reads only.
+    private func routineChanges() -> RoutineChangesPresentation {
+        RoutineChangesPresentation(
+            plan: plan, sessionPlans: sessionPlans,
+            originalName: { fetchExercise(by: $0)?.name }, in: ctx)
     }
 
     // MARK: - Session layout (P5)
@@ -3560,13 +3562,15 @@ struct ActiveWorkoutView: View {
         // successful Finish clears them by design; Save Routine Changes and
         // the record read the in-memory plans, so nothing is lost either way.
         retryUnsavedChanges()
-        let changes = request.selectedChanges
-        let routineChangesSaved =
-            changes.isEmpty ? false : saveRoutineChanges(changes)
+        let selection = request.selection
 
-        // Mark the workout as completed and clear AppState in one save.
+        // Mark the workout as completed, clear AppState and write the chosen
+        // routine changes (P8) in one save.
         let appState = BootstrapRoot.fetchOrCreateAppState(in: ctx)
         let completedAt: Date?
+        // Chosen changes that no longer apply to the routine, by name.
+        var skipped: [String] = []
+        var savesRoutineChanges = false
         do {
             // P3: the History record (final prescriptions, every exercise
             // with its status and order, set sequence) is written inside
@@ -3574,8 +3578,22 @@ struct ActiveWorkoutView: View {
             let finalPlan = plan
             let finalSessionPlans = sessionPlans
             let finishing = workout
+            let routineUpdate = selection.isEmpty
+                ? nil
+                : try RoutineTemplateUpdate.prepare(
+                    routineTemplateRequests(
+                        exercises: plan.blocks.flatMap(\.exercises), sessionPlans: sessionPlans),
+                    structure: SessionStructure(plan: plan, sessionPlans: sessionPlans),
+                    selection: selection, in: ctx)
+            if let routineUpdate {
+                savesRoutineChanges = !routineUpdate.isEmpty
+                if !routineUpdate.skipped.isEmpty {
+                    skipped = routineChanges().titles(of: routineUpdate.skipped)
+                }
+            }
             completedAt = try WorkoutLifecycleService.finish(
                 workout: workout, appState: appState, in: ctx,
+                routineUpdate: routineUpdate,
                 finalize: finishing.map { w in
                     {
                         WorkoutFinalizer.finalize(
@@ -3586,9 +3604,8 @@ struct ActiveWorkoutView: View {
         } catch {
             // Rolled back: the workout is still incomplete and still active,
             // in memory and on disk. Stay in it — no success cue, and drafts,
-            // timers and the Live Activity are untouched. Routine changes
-            // saved above stay saved; a retry skips them (the slot no longer
-            // holds the session's original exercise).
+            // timers and the Live Activity are untouched. The routine is
+            // unchanged too, so a retry can save the same changes again.
             reportExitFailure(.finish, error)
             return
         }
@@ -3596,12 +3613,12 @@ struct ActiveWorkoutView: View {
         AppHaptics.play(
             HapticPolicy.finishCue(
                 workoutRecorded: completedAt != nil,
-                routineChangesRequested: !changes.isEmpty,
-                routineChangesSaved: routineChangesSaved))
-        // The workout is finished either way; a routine-changes failure is
-        // shown first and the exit completes when it is acknowledged.
+                routineChangesRequested: !selection.isEmpty,
+                routineChangesSaved: skipped.isEmpty))
+        // The workout is finished. What the routine no longer had a place for
+        // is named first; the exit completes when it is acknowledged.
         if let failure = WorkoutExitFailure.afterFinish(
-            request, routineChangesSaved: routineChangesSaved)
+            request, skipped: skipped, savedAny: savesRoutineChanges)
         {
             exitFailure = failure
             return
@@ -3623,34 +3640,6 @@ struct ActiveWorkoutView: View {
         print("[WorkoutLifecycle] \(failure.operation) failed:", error)
         AppHaptics.play(.actionRejected)
         exitFailure = failure
-    }
-
-    /// Write exactly the routine changes selected in the Save Routine Changes
-    /// sheet.
-    ///
-    /// The whole mutation — promotion/demotion of switched exercises, plan-only
-    /// saves into alternatives, and plan edits — is `RoutineTemplateUpdate`;
-    /// this only assembles each slot's session state. Called only from Save
-    /// Selected Changes, never on a plain finish.
-    /// Returns whether the changes were applied.
-    @discardableResult
-    private func saveRoutineChanges(
-        _ changes: Set<RoutineTemplateUpdate.PendingChange>
-    ) -> Bool {
-        let requests = routineTemplateRequests(
-            exercises: plan.blocks.flatMap(\.exercises),
-            sessionPlans: sessionPlans)
-        do {
-            try RoutineTemplateUpdate.apply(requests, selected: changes, in: ctx)
-            return true
-        } catch {
-            // Resolve failures happen before any mutation, and a failed save
-            // is rolled back inside `apply`, so the routine is as it was in
-            // memory and on disk. The workout itself still finishes below,
-            // and the user is told the routine was not updated.
-            print("[RoutineTemplateUpdate] apply failed:", error)
-            return false
-        }
     }
 
     // MARK: - Prepared alternatives (Phase F1)

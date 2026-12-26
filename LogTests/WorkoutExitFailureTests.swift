@@ -23,22 +23,30 @@ final class WorkoutExitFailureTests: SwiftDataTestHarness {
 
     func testNoAlertAfterAFinishThatSavedEverythingRequested() {
         XCTAssertNil(WorkoutExitFailure.afterFinish(
-            .finishOnly, routineChangesSaved: false))
+            .finishOnly, skipped: [], savedAny: false))
         let change = change
         XCTAssertNil(WorkoutExitFailure.afterFinish(
-            .saveSelected([change]), routineChangesSaved: true))
+            .saveSelected(.init(changes: [change])), skipped: [], savedAny: true))
     }
 
     func testRoutineChangesFailureAfterASavedFinishIsReportedSeparately() {
         let change = change
-        let request = FinishRequest.saveSelected([change])
+        let request = FinishRequest.saveSelected(.init(changes: [change]))
         let failure = WorkoutExitFailure.afterFinish(
-            request, routineChangesSaved: false)
+            request, skipped: ["A"], savedAny: false)
 
         XCTAssertEqual(failure, .routineChangesNotSaved(request))
         XCTAssertNotEqual(failure, .finish)
         XCTAssertEqual(failure?.finishOnAcknowledge, request,
                        "the workout is finished: acknowledging leaves")
+    }
+
+    func testAPartlySavedRoutineNamesWhatWasSkipped() {
+        let request = FinishRequest.saveSelected(.init(changes: [change], exerciseOrder: true))
+        let failure = WorkoutExitFailure.afterFinish(
+            request, skipped: ["Exercise Order"], savedAny: true)
+        XCTAssertEqual(failure, .routineChangesSkipped(request, ["Exercise Order"]))
+        XCTAssertEqual(failure?.finishOnAcknowledge, request)
     }
 
     func testLifecycleFailuresStayInTheWorkout() {

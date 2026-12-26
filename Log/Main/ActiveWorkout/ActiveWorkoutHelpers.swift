@@ -557,13 +557,13 @@ enum FinishRequest: Equatable {
     case finishOnly
     /// Save exactly these routine changes, then finish. Never empty — the
     /// sheet disables Save Selected Changes with nothing selected.
-    case saveSelected(Set<RoutineTemplateUpdate.PendingChange>)
+    case saveSelected(RoutineTemplateUpdate.Selection)
 
     /// The routine changes this request writes — empty for `.finishOnly`.
-    var selectedChanges: Set<RoutineTemplateUpdate.PendingChange> {
+    var selection: RoutineTemplateUpdate.Selection {
         switch self {
-        case .finishOnly: return []
-        case .saveSelected(let changes): return changes
+        case .finishOnly: return .init()
+        case .saveSelected(let selection): return selection
         }
     }
 }
@@ -893,55 +893,14 @@ func applySwitchSnapshots(
 
 // MARK: - Finish-dialog pending state
 
-/// True if the slot's session plan differs from the plan the session started
-/// it with (`SlotPlanBundle.sessionBaseline` — the frozen snapshot, or the
-/// switch-time snapshot after a switch). Pure.
-///
-/// Lifted verbatim out of the view's former `isSessionPlanDirty`: the same
-/// fields, the same empty-string normalization for tempo and notes, and nil
-/// (no session plan) is not an edit.
+/// True if the slot's final plan differs from the plan the session started it
+/// with (at workout start, or at its last switch) in any section, those only
+/// the full editor can change included (P8). Pure.
 func sessionPlanHasEdits(_ session: SessionPlan?, for exercise: PlanExercise) -> Bool {
-    guard let sp = session else { return false }
-    let original = SlotPlanBundle.sessionBaseline(of: exercise)
-
-    func norm(_ s: String?) -> String? {
-        guard let s, !s.isEmpty else { return nil }
-        return s
-    }
-
-    if sp.sets != original.sets { return true }
-    if sp.repMin != original.repMin { return true }
-    if sp.repMax != original.repMax { return true }
-    if sp.restSecondsBetweenSets != original.restSecondsBetweenSets {
-        return true
-    }
-    if sp.restSecondsAfterExercise != original.restSecondsAfterExercise {
-        return true
-    }
-    if sp.durationMinSeconds != original.durationMinSeconds { return true }
-    if sp.durationMaxSeconds != original.durationMaxSeconds { return true }
-    if sp.usesDuration != original.usesDuration { return true }
-    if sp.rir != original.rir { return true }
-    if sp.rpe != original.rpe { return true }
-    // Cardio Slice 6 patch: the target distance became editable in the
-    // active Edit Plan sheet, so an edit that touches only it must still
-    // count as dirty — otherwise its plan-changes row would not be
-    // offered and the change would silently stay session-only.
-    if sp.targetDistanceMeters != original.targetDistanceMeters {
-        return true
-    }
-    if sp.targetDistanceUnitRaw != original.targetDistanceUnitRaw {
-        return true
-    }
-    if norm(sp.tempo) != norm(original.tempo) { return true }
-    // Trailing blank lines are dropped at commit, so they are not a plan change.
-    if normalizedOptionalNote(sp.slotNotes ?? "")
-        != normalizedOptionalNote(original.slotNotes ?? "")
-    {
-        return true
-    }
-
-    return false
+    !SlotPlanBundle.changedSections(
+        from: SlotPlanBundle.switchTimePlan(of: exercise),
+        to: SessionPrescription.effective(session: session, exercise: exercise)
+    ).isEmpty
 }
 
 /// Every routine slot's finish-time state for `RoutineTemplateUpdate`, in workout
@@ -951,8 +910,7 @@ func routineTemplateRequests(
     sessionPlans: [UUID: SessionPlan]
 ) -> [RoutineTemplateUpdate.SlotRequest] {
     exercises.compactMap { exercise in
-        let session = SessionPrescription.routineOffer(
-            sessionPlans[exercise.routineSlotID], for: exercise)
+        let session = sessionPlans[exercise.routineSlotID]
         return RoutineTemplateUpdate.SlotRequest(
             planExercise: exercise,
             sessionPlan: session,

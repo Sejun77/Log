@@ -1,6 +1,6 @@
 # Log — Active Workout and History Editing Roadmap
 
-**Status:** P0 and P0.1 merged into `main` (merge `57e171f`), P1 merged (merge `c14d786`), 2026-12-24; P2 and P2.1 merged (merge `68a3cb0`), 2026-12-24. P3 merged (merge `57124e9`), 2026-12-24. **Milestone 1 complete.** P4 merged (merge `e442c36`), 2026-12-25. P5 merged (merge `bafe468`), 2026-12-25. P6 merged (merge `5800841`), 2026-12-25. P7 merged (merge `32e2189`), 2026-12-26. Milestone 2 in progress; P8 not started.  
+**Status:** P0 and P0.1 merged into `main` (merge `57e171f`), P1 merged (merge `c14d786`), 2026-12-24; P2 and P2.1 merged (merge `68a3cb0`), 2026-12-24. P3 merged (merge `57124e9`), 2026-12-24. **Milestone 1 complete.** P4 merged (merge `e442c36`), 2026-12-25. P5 merged (merge `bafe468`), 2026-12-25. P6 merged (merge `5800841`), 2026-12-25. P7 merged (merge `32e2189`), 2026-12-26. Milestone 2 in progress; P8 done on its branch (both slices), not merged.  
 **Last consolidated:** 2026-12-24  
 **Source:** User-approved product decisions and Claude's read-only architecture audit.  
 **Purpose:** Durable source of truth for implementation, independent of chat context.
@@ -108,7 +108,7 @@ Checklist values indicate completion only when implementation and appropriate ve
 - [x] **P5 — Session jump/reorder/skip:** Supersets indivisible; identity-based selection; rest timer unaffected by navigation; cold resume preserves layout; Finish accessible from any position.
 - [x] **P6 — Add exercise:** Chosen insertion point, full plan and cold resume, optional routine source ID, session-only until explicit routine writeback.
 - [x] **P7 — Finish confirmation:** Return to Workout / Finish Anyway for unfinished sets/exercises; correct History statuses.
-- [ ] **P8 — Save Routine Changes:** Selective plan sections, exercise order and added exercises, default-off controls, existing substitution integration, atomic writeback.
+- [x] **P8 — Save Routine Changes:** Selective plan sections, exercise order and added exercises, default-off controls, existing substitution integration, atomic writeback.
 
 ### Milestone 3 — History editing engine
 
@@ -166,7 +166,7 @@ Checklist values indicate completion only when implementation and appropriate ve
 | P5 | Merged | slice 1 `a3a5c3d`, slice 2 `19dff5d`; merge `bafe468` (pushed) | 2026-12-25: `SessionLayoutTests` 31 (new). Full `LogTests` (2,974 tests, 1 opt-in skip): 0 failures in Debug and with `-O`, run one after the other. UI tests on disposable Simulators: `SessionLayoutUITests` 4 (new) and `PlanEditorTests` 5 pass. Debug and Release Simulator builds succeed. | See P5 slice 1 and slice 2 notes below |
 | P6 | Merged | slice 1 `bb5221e`, slice 2 `f3ea7f5`; merge `5800841` (pushed) | 2026-12-25: `SessionAddedExerciseTests` 24 (new). Full `LogTests` (2,998 tests, 1 opt-in skip): 0 failures in Debug and with `-O`, run one after the other. UI tests on disposable Simulators: `SessionLayoutUITests` 6 (2 new) and `PlanEditorTests` 5 pass. Debug and Release Simulator builds succeed. | See P6 slice 1 and slice 2 notes below |
 | P7 | Merged | `7a364d8`; merge `32e2189` (pushed) | 2026-12-26: `UnfinishedWorkoutTests` 16 (new). Full `LogTests` (3,014 tests, 1 opt-in skip): 0 failures in Debug and with `-O`, run one after the other. UI tests on disposable Simulators: `SessionLayoutUITests` 9 (3 new) and `PlanEditorTests` 5 pass. Debug and Release Simulator builds succeed. | See P7 notes below |
-| P8 | Not started | — | — | |
+| P8 | Done, not merged | slice 1 `050226f`, slice 2 on `feature/p8-save-routine-changes` | 2026-12-26: `FinishRoutineUpdateTests` 26, `RoutinePlanMergeTests` 13 (new). Full `LogTests` (3,055 tests, 1 opt-in skip): 0 failures in Debug and with `-O`, run one after the other. UI tests on disposable Simulators: `SessionLayoutUITests` 11 (2 new in P8) and `PlanEditorTests` 5 pass. Debug and Release Simulator builds succeed. | See P8 slice 1 and slice 2 notes below |
 | P9 | Not started | — | — | |
 | P10 | Not started | — | — | |
 | P11a | Not started | — | — | |
@@ -490,6 +490,53 @@ Checklist values indicate completion only when implementation and appropriate ve
   - `MainThreadStallMonitorTests` run on their own hung twice in Debug before starting ("The test runner hung before establishing connection"). They pass within the full suite. Cause not investigated.
   - Not installed on a device.
 - **P8 must:** routine changes are saved before the workout's own finish save, so a Finish that fails and is retried applies them again. That is harmless for today's changes, but would add an added exercise to the routine twice.
+
+### P8 slice 1 notes: one save, whole plans, order and additions, no new UI (2026-12-26)
+
+- **One save:** `RoutineTemplateUpdate.prepare` finds every routine object (the only step that can throw early, changing nothing). `WorkoutLifecycleService.finish(…, routineUpdate:)` then writes the History record, the completion, the AppState clear and the routine changes in its single `ModelContextSave.atomically`. Edits already pending before Finish are still saved first, as before.
+  - **Failure:** everything rolls back, the workout stays active with "Couldn’t Finish Workout", and a retry writes it all once. Before, the routine was saved first and could stay changed without the workout finishing.
+  - **"Routine Not Updated"** now only means the routine no longer had anything the changes apply to. The workout is finished in that case.
+- **Plan merge** (`RoutinePlanMerge.swift`): what changed between the plan the session started with and its final effective plan is written over the routine's plan as it is now.
+  - **Sections:** sets and targets, rest, effort, tempo, warm-ups, techniques, cardio plan, notes. A slot without a section choice saves all its changes.
+  - **Granularity:** sets, reps, duration, distance and rest are written value by value; the others whole. A changed effort mode replaces all effort values; in the same mode, stored values of the other modes stay.
+  - **Valid combinations** (`validSelection`): saving a technique on a set the routine doesn't have also saves the sets, and fewer sets also save the techniques that moved. Per-set targets are fitted to the set count. Ranges can't cross.
+- **Order** (`RoutineStructureUpdate.swift`): whole blocks, found by `slotID`, trade places among themselves. Blocks added to the routine meanwhile keep their place, removed ones aren't brought back, and members never move. An order the session didn't change is never written.
+- **Added exercises:** each chosen one becomes a block of its own with its final plan and final exercise, after the block it follows in the session (or before the next one, if first). It keeps its session slot ID, so an ID the routine already has is never added again.
+- **Selection:** `RoutineTemplateUpdate.Selection`. Order and additions are off unless chosen, so nothing in the app saves them yet.
+- **Visible now, without new UI:** the existing "plan changes" row (checked, as before) also appears for, and saves, changes made only in the full editor. P4 held those back.
+- **Seen on screen:** Save Selected Changes finishing the workout, with the next workout using the saved sets; Finish This Workout Only leaving the routine unchanged.
+- **Tests only:** failures and retries (two in a row, and in a context that had loaded nothing), sections, order, additions, duplicates, cold resume, and routine edits, a deleted routine or a deleted exercise mid-session.
+- **Slice 2 must:**
+  - offer Exercise Order when `SessionStructure.hasOrderChange`, and `SessionStructure.added`, both unchecked;
+  - offer sections from `SlotRequest.changedSections`, showing what `validSelection` adds as chosen;
+  - pass a `Selection` through `FinishRequest`, which still carries only the plan and replacement rows.
+- **Remaining:**
+  - If the session and the routine changed the same value or section, the chosen session value wins (slice 2 says so in the sheet). The app locks the active routine, so this isn't normally reachable.
+  - ~~Saving the techniques section removes techniques the exercise can't use.~~ Fixed in slice 2.
+  - ~~Some, but not all, chosen changes no longer applying to the routine isn't reported.~~ Fixed in slice 2.
+  - In one UI run the first launch after installing showed neither the start nor the resume row, so the test failed in its setup. It passed on a rerun; cause not established.
+  - Test runs often hang at launch ("The test runner hung before establishing connection") and pass when started again.
+  - Not installed on a device.
+
+### P8 slice 2 notes: the sheet and its safeguards (2026-12-26)
+
+- **Sheet** (`RoutineChangesSheet.swift`): substitutions and plan changes start checked, Exercise Order and added exercises unchecked. No row changes another. It now also opens when only the order changed or exercises were added. Finish This Workout Only saves nothing, whatever is checked.
+  - **Plan rows** expand to the changed sections, with the unchanged ones named in one line. The parent box shows all, some or none; tapping it when some are checked checks all.
+  - **Linked sections:** techniques that need the new set count bring Sets and Targets with them, and unchecking that takes them out again. The row says so. What is shown as checked is what is saved.
+  - **Exercise Order** lists the resulting routine, and **added exercises** say where they would go. Both follow what else is checked. `RoutineOutline.arranged` computes the preview and the write, so they can't differ.
+  - An exercise added first in the session goes first in the routine (slice 1 put it before the next known block).
+- **Safeguard 1, changes that no longer apply:** `RoutineTemplateUpdate.review` checks each change against the routine when the sheet opens. One that can't be saved is listed, unchecked and disabled, with the reason. If the routine still changes before the save, `Prepared.skipped` names what was left out and "Some Changes Not Saved" lists it. Slice 1 also wrote plan changes to a slot that meanwhile had another exercise; that is now refused.
+- **Safeguard 2, techniques:** slice 1 did delete techniques the exercise can't use, because the session never had them. They are now kept, after the saved ones.
+- **Safeguard 3, order:** the app creates one block per ordinary exercise, so each moves on its own, between and around supersets; tests save several orders exactly. Only a hand-edited import file can hold several exercises in an ordinary block. The Routine Editor and the session move that as one row too, so it stays together.
+- **Safeguard 4, conflicts:** only a value changed in both places, to different things, counts. The row stays checked, as the defaults require, and says in orange that saving replaces the routine's value; unchecking that section keeps the routine's. The same goes for the order.
+- **Seen on screen** (disposable Simulators): the defaults; a partly checked plan; order and one of two additions with their previews; saving them after the unfinished alert, and the next workout having exactly those; Save Selected Changes, Cancel and Finish This Workout Only.
+- **Rendered from the real sheet, not reached by tapping:** a conflict, an unavailable row and large text. The app locks the active routine, so the first two can't normally happen.
+- **Tests only:** failed saves and retries, skipped changes and their alert, deleted routines and exercises, kept techniques, Korean text.
+- **Remaining:**
+  - A plan change to an exercise that was removed from the routine before a relaunch isn't offered or mentioned.
+  - A generic switch (Keep / Reset) to an exercise that is already a prepared alternative still replaces or removes that alternative when saved, as before P8.
+  - Test runs still sometimes hang at launch and pass when started again.
+  - Not installed on a device.
 
 ## 8. Agent handoff rules
 

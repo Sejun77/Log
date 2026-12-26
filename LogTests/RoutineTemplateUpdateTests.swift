@@ -1144,7 +1144,7 @@ final class RoutineTemplateUpdateTests: SwiftDataTestHarness {
     private func saveAsPresented(_ c: SheetCase) throws -> Writes {
         let selection = RoutineChangeSelection(rows: c.rows)
         let request = try XCTUnwrap(selection.saveRequest)
-        return try save(c, request.selectedChanges)
+        return try save(c, request.selection.changes)
     }
 
     private let bench = "Barbell Bench Press"
@@ -1164,7 +1164,7 @@ final class RoutineTemplateUpdateTests: SwiftDataTestHarness {
         XCTAssertEqual(c.rows, [], "no rows → the plain Finish confirmation")
         // The ordinary finish writes nothing.
         XCTAssertEqual(
-            try save(c, FinishRequest.finishOnly.selectedChanges), nothingWritten)
+            try save(c, FinishRequest.finishOnly.selection.changes), nothingWritten)
     }
 
     func testSheetCaseB_OneUnswitchedPlanEdit() throws {
@@ -1236,6 +1236,35 @@ final class RoutineTemplateUpdateTests: SwiftDataTestHarness {
         }
     }
 
+    /// The parent box follows its sections, and the other way round.
+    func testTheParentAndItsSectionsStayInStep() throws {
+        let (f, _) = try twoSlotFixture()
+        var s = try start(f.routine)
+        s.plan.sets = 6
+        s.plan.tempo = "4-0-1-0"
+        let requests = routineTemplateRequests(
+            exercises: [s.planEx], sessionPlans: [s.planEx.routineSlotID: s.plan])
+        let rows = routineChangeRows(requests: requests, exercises: [s.planEx], originalName: { _ in nil })
+        let row = try XCTUnwrap(rows.first)
+        XCTAssertEqual(row.plan?.changed, [.setsAndTargets, .tempo])
+        var selection = RoutineChangeSelection(rows: rows)
+        XCTAssertEqual(selection.state(of: row), .on)
+        XCTAssertEqual(selection.selection.sections, [:], "all of them needs no list")
+
+        selection.toggle(.tempo, of: row)
+        XCTAssertEqual(selection.state(of: row), .mixed)
+        XCTAssertEqual(selection.selection.sections, [row.change.routineExerciseID: [.setsAndTargets]])
+        selection.toggle(.setsAndTargets, of: row)
+        XCTAssertEqual(selection.state(of: row), .off)
+        XCTAssertNil(selection.saveRequest)
+        selection.toggle(.tempo, of: row)
+        XCTAssertEqual(selection.state(of: row), .mixed)
+        selection.toggle(row.id)
+        XCTAssertEqual(selection.state(of: row), .on, "a partly chosen plan becomes whole")
+        selection.toggle(row.id)
+        XCTAssertEqual(selection.sections(of: row), [])
+    }
+
     /// Zero selected disables Save Selected Changes — it is not silently
     /// another action.
     func testZeroSelectedCannotSave() throws {
@@ -1247,7 +1276,7 @@ final class RoutineTemplateUpdateTests: SwiftDataTestHarness {
         XCTAssertNil(selection.saveRequest)
 
         selection.toggle(c.rows[2].id)
-        XCTAssertEqual(selection.saveRequest, .saveSelected([c.rows[2].id]))
+        XCTAssertEqual(selection.saveRequest, .saveSelected(.init(changes: [c.rows[2].id])))
     }
 
     /// A new presentation regenerates the rows and selects them all again,
@@ -1318,9 +1347,9 @@ final class RoutineTemplateUpdateTests: SwiftDataTestHarness {
     /// Finish This Workout Only writes no routine change, whatever is pending.
     func testFinishThisWorkoutOnlyWritesNothing() throws {
         let c = try sheetCase(switchToB: true, editB: true, editOther: true)
-        XCTAssertEqual(FinishRequest.finishOnly.selectedChanges, [])
+        XCTAssertEqual(FinishRequest.finishOnly.selection.changes, [])
         XCTAssertEqual(
-            try save(c, FinishRequest.finishOnly.selectedChanges), nothingWritten)
+            try save(c, FinishRequest.finishOnly.selection.changes), nothingWritten)
         XCTAssertEqual(c.f.slot.prescription?.slotAlternatives, c.alts0Before)
     }
 
