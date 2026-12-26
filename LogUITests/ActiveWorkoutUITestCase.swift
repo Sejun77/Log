@@ -72,20 +72,34 @@ class ActiveWorkoutUITestCase: XCTestCase {
         XCTAssertTrue(endButton.waitForExistence(timeout: 30))
     }
 
-    /// Logs one set (Finish needs logged work) and opens the workout's record.
+    var unfinishedAlert: XCUIElement { app.alerts["Some exercises are unfinished"].firstMatch }
+
+    /// Finish was tapped with exercises left to do: checks the counts, then
+    /// finishes anyway.
+    func finishAnyway(partial: Int, skipped: Int, line: UInt = #line) {
+        assertUnfinishedAlert(partial: partial, skipped: skipped, line: line)
+        unfinishedAlert.buttons["Finish Anyway"].tap()
+    }
+
+    func assertUnfinishedAlert(partial: Int, skipped: Int, line: UInt = #line) {
+        XCTAssertTrue(unfinishedAlert.waitForExistence(timeout: 10), "No alert.", line: line)
+        let labels = unfinishedAlert.staticTexts.allElementsBoundByIndex.map(\.label)
+        XCTAssertTrue(
+            labels.contains("Partially completed: \(partial)\nSkipped: \(skipped)"), "\(labels)", line: line)
+    }
+
+    /// Logs one of the plan's sets and opens the workout's record.
     func finishAndOpenHistory() {
         tapVisible(app.buttons["Log"].firstMatch)
         app.buttons["Next"].firstMatch.tap()
         let finish = app.buttons["Finish"].firstMatch
         XCTAssertTrue(finish.waitForExistence(timeout: 10))
         finish.tap()
+        XCTAssertTrue(unfinishedAlert.waitForExistence(timeout: 10))
         shot("finish")
+        unfinishedAlert.buttons["Finish Anyway"].tap()
         let only = app.buttons["Finish This Workout Only"].firstMatch
-        if only.waitForExistence(timeout: 5) {
-            only.tap()
-        } else {
-            app.sheets.buttons["Finish"].firstMatch.tap()
-        }
+        if only.waitForExistence(timeout: 5) { only.tap() }
         let history = app.tabBars.buttons["History"]
         XCTAssertTrue(history.waitForExistence(timeout: 30))
         history.tap()

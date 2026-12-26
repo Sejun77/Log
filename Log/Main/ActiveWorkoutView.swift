@@ -99,6 +99,8 @@ struct ActiveWorkoutView: View {
     @State private var showRemoveConfirm = false
     @State private var showRemoveFailed = false
     @State private var showEndConfirm = false
+    /// The unfinished-exercises alert, when presented (P7).
+    @State private var unfinishedExercises: WorkoutFinalizer.Unfinished?
     @State private var showFinishConfirm = false
     /// The finish request chosen in the finish confirmation or the Save
     /// Routine Changes sheet, recorded by the button and consumed exactly
@@ -2910,9 +2912,11 @@ struct ActiveWorkoutView: View {
             .modifier(
                 FinishConfirmationFlow(
                     routineName: plan.routineName,
+                    unfinished: $unfinishedExercises,
                     showFinishConfirm: $showFinishConfirm,
                     routineChangesSheet: $routineChangesSheet,
                     pendingFinish: $pendingFinish,
+                    onFinishAnyway: { continueFinish(finishAnyway: true) },
                     finish: finishWorkout))
             .alert(
                 Text(exitFailure?.title ?? ""),
@@ -3311,20 +3315,36 @@ struct ActiveWorkoutView: View {
     ///
     /// Always confirm before finishing. Reaching the last step must never
     /// finish the workout outright — otherwise spam-tapping Next near the end
-    /// finishes accidentally. With routine changes pending, the Save Routine
-    /// Changes sheet is the confirmation; otherwise the plain Finish / Cancel
-    /// dialog.
-    private func requestFinish() {
+    /// finishes accidentally. Unfinished exercises are pointed out first (P7).
+    /// Then, with routine changes pending, the Save Routine Changes sheet is
+    /// the confirmation; otherwise the plain Finish / Cancel dialog, unless
+    /// Finish Anyway already confirmed it.
+    private func requestFinish() { continueFinish(finishAnyway: false) }
+
+    /// Only decides what to show. Nothing is written before `finishWorkout`.
+    private func continueFinish(finishAnyway: Bool) {
+        let unfinished = workout.map {
+            WorkoutFinalizer.unfinished(
+                in: $0, plan: plan, sessionPlans: sessionPlans, ctx: ctx)
+        } ?? .init()
         let rows = routineChangeRows(
             requests: routineTemplateRequests(
                 exercises: plan.blocks.flatMap(\.exercises),
                 sessionPlans: sessionPlans),
             exercises: plan.blocks.flatMap(\.exercises),
             originalName: { fetchExercise(by: $0)?.name })
-        if rows.isEmpty {
-            showFinishConfirm = true
-        } else {
+        switch nextFinishStep(
+            hasUnfinished: !unfinished.isEmpty, hasRoutineChanges: !rows.isEmpty,
+            finishAnyway: finishAnyway)
+        {
+        case .confirmUnfinished:
+            unfinishedExercises = unfinished
+        case .chooseRoutineChanges:
             routineChangesSheet = RoutineChangesPresentation(rows: rows)
+        case .confirm:
+            showFinishConfirm = true
+        case .finish:
+            pendingFinish = .finishOnly
         }
     }
 

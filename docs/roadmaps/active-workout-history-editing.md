@@ -1,6 +1,6 @@
 # Log — Active Workout and History Editing Roadmap
 
-**Status:** P0 and P0.1 merged into `main` (merge `57e171f`), P1 merged (merge `c14d786`), 2026-12-24; P2 and P2.1 merged (merge `68a3cb0`), 2026-12-24. P3 merged (merge `57124e9`), 2026-12-24. **Milestone 1 complete.** P4 merged (merge `e442c36`), 2026-12-25. P5 merged (merge `bafe468`), 2026-12-25. P6 merged (merge `5800841`), 2026-12-25. Milestone 2 in progress; P7 not started.  
+**Status:** P0 and P0.1 merged into `main` (merge `57e171f`), P1 merged (merge `c14d786`), 2026-12-24; P2 and P2.1 merged (merge `68a3cb0`), 2026-12-24. P3 merged (merge `57124e9`), 2026-12-24. **Milestone 1 complete.** P4 merged (merge `e442c36`), 2026-12-25. P5 merged (merge `bafe468`), 2026-12-25. P6 merged (merge `5800841`), 2026-12-25. Milestone 2 in progress; P7 done on its branch, not merged; P8 not started.  
 **Last consolidated:** 2026-12-24  
 **Source:** User-approved product decisions and Claude's read-only architecture audit.  
 **Purpose:** Durable source of truth for implementation, independent of chat context.
@@ -107,7 +107,7 @@ Checklist values indicate completion only when implementation and appropriate ve
 - [x] **P4 — Full in-session prescription editor:** Reuse complete scratch editor; Keep/Reset behavior; set count validation; routine remains unchanged.
 - [x] **P5 — Session jump/reorder/skip:** Supersets indivisible; identity-based selection; rest timer unaffected by navigation; cold resume preserves layout; Finish accessible from any position.
 - [x] **P6 — Add exercise:** Chosen insertion point, full plan and cold resume, optional routine source ID, session-only until explicit routine writeback.
-- [ ] **P7 — Finish confirmation:** Return to Workout / Finish Anyway for unfinished sets/exercises; correct History statuses.
+- [x] **P7 — Finish confirmation:** Return to Workout / Finish Anyway for unfinished sets/exercises; correct History statuses.
 - [ ] **P8 — Save Routine Changes:** Selective plan sections, exercise order and added exercises, default-off controls, existing substitution integration, atomic writeback.
 
 ### Milestone 3 — History editing engine
@@ -165,7 +165,7 @@ Checklist values indicate completion only when implementation and appropriate ve
 | P4 | Merged | slice 1 `b85ed4a`, slice 2 `47aae03`; merge `e442c36` (pushed) | 2026-12-25: `SessionPlanEditingTests` 23 (new). Full `LogTests` (2,942 tests, 1 opt-in skip): 0 failures in Debug and with `-O`, run one after the other; `MainThreadStallMonitorTests.test_recordsALongPass`, which failed under parallel load in slice 1, passes in both. `PlanEditorTests` (5 UI tests) pass on disposable Simulators. Debug and Release Simulator builds succeed. | See P4 slice 1 and slice 2 notes below |
 | P5 | Merged | slice 1 `a3a5c3d`, slice 2 `19dff5d`; merge `bafe468` (pushed) | 2026-12-25: `SessionLayoutTests` 31 (new). Full `LogTests` (2,974 tests, 1 opt-in skip): 0 failures in Debug and with `-O`, run one after the other. UI tests on disposable Simulators: `SessionLayoutUITests` 4 (new) and `PlanEditorTests` 5 pass. Debug and Release Simulator builds succeed. | See P5 slice 1 and slice 2 notes below |
 | P6 | Merged | slice 1 `bb5221e`, slice 2 `f3ea7f5`; merge `5800841` (pushed) | 2026-12-25: `SessionAddedExerciseTests` 24 (new). Full `LogTests` (2,998 tests, 1 opt-in skip): 0 failures in Debug and with `-O`, run one after the other. UI tests on disposable Simulators: `SessionLayoutUITests` 6 (2 new) and `PlanEditorTests` 5 pass. Debug and Release Simulator builds succeed. | See P6 slice 1 and slice 2 notes below |
-| P7 | Not started | — | — | |
+| P7 | Done, not merged | `feature/p7-unfinished-confirmation` | 2026-12-26: `UnfinishedWorkoutTests` 16 (new). Full `LogTests` (3,014 tests, 1 opt-in skip): 0 failures in Debug and with `-O`, run one after the other. UI tests on disposable Simulators: `SessionLayoutUITests` 9 (3 new) and `PlanEditorTests` 5 pass. Debug and Release Simulator builds succeed. | See P7 notes below |
 | P8 | Not started | — | — | |
 | P9 | Not started | — | — | |
 | P10 | Not started | — | — | |
@@ -467,6 +467,28 @@ Checklist values indicate completion only when implementation and appropriate ve
 - **Tests only:** failed additions and removals, and their alert and banner.
 - **Observed, not part of P6:** after a relaunch the workout often doesn't open by itself; Resume workout opens it. Merged `main` (`b6764af`) behaves the same (7 relaunches each: none opened by itself, all resumed by tapping). Once, during a slow launch, tapping Resume did nothing either; it didn't recur in 15 more relaunches. Worth a separate look at `RootTabView` / `RoutinesView` resume navigation.
 - **Remaining:** not installed on a device.
+
+### P7 notes: unfinished-workout confirmation (2026-12-26)
+
+- **Counting** (`WorkoutFinalizer.unfinished`): each exercise of the session goes through the same `status` function Finish uses, over the same stored sets and effective set count. The tests compare the counts with the statuses Finish then records. The status rules are unchanged: an explicit skip doesn't matter, warm-ups alone are partial, and drops never count as working sets. It only reads.
+- **Alert:** "Some exercises are unfinished", with the numbers of partially completed and skipped exercises, **Return to Workout** and **Finish Anyway** (en/ko). It is an alert, not a confirmation dialog, because iOS 26 hides a dialog's Cancel button.
+- **Order** (`nextFinishStep`):
+  - nothing unfinished → as before: the Save Routine Changes sheet if there are changes, else "Finish this workout?";
+  - unfinished → the alert; Finish Anyway then opens the sheet if there are changes, else finishes without asking a second time.
+- **Presentation:** Finish Anyway only records the choice; the next step runs on a later main-actor turn, as the finish itself already did. Cancelling the sheet returns to the workout, and the next Finish starts again with the alert.
+- **Entry points:** Next/Finish on the last exercise, and Finish Workout in the exercise menu. **Routine Editor → Start New is deliberately unchanged:** it ends the workout after its own general alert, without counts.
+- **Unchanged:** the finish save, its failure alert and retry, the routine-change selection, the SwiftData schema, and set logging (no new saves).
+- **Seen on screen** (disposable Simulators):
+  - the counts from the first exercise with a rest running and an explicitly skipped exercise; Return to Workout keeping the exercise, its set, the skip, the order and the rest;
+  - the sheet following the alert four times in a row, Cancel each of the first three times, then Finish This Workout Only with the routine unchanged;
+  - Finish Anyway without routine changes, and the exercises in History;
+  - a completed workout, supersets included, with only the old dialog.
+- **Tests only:** a failed Finish and its retry (a save failure can't be forced in the running app), warm-up-only and drop-set counts, and the Korean text.
+- **Remaining:**
+  - An exercise deleted from the library during the workout isn't counted: History can't record it if it has no sets, and after a relaunch the user can't go back to it.
+  - `MainThreadStallMonitorTests` run on their own hung twice in Debug before starting ("The test runner hung before establishing connection"). They pass within the full suite. Cause not investigated.
+  - Not installed on a device.
+- **P8 must:** routine changes are saved before the workout's own finish save, so a Finish that fails and is retried applies them again. That is harmless for today's changes, but would add an added exercise to the routine twice.
 
 ## 8. Agent handoff rules
 

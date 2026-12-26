@@ -524,6 +524,30 @@ func workoutNextAction(
     }
 }
 
+// MARK: - Finish steps (P7)
+
+/// What to show, or do, next on the way to finishing.
+enum FinishStep: Equatable {
+    /// Say how many exercises are unfinished. Never blocks finishing.
+    case confirmUnfinished
+    /// The Save Routine Changes sheet, itself the confirmation.
+    case chooseRoutineChanges
+    /// The plain "Finish this workout?" dialog.
+    case confirm
+    /// Nothing left to ask.
+    case finish
+}
+
+/// - Parameter finishAnyway: the user already chose Finish Anyway, which is
+///   the confirmation: without routine changes nothing else is asked. Pure.
+func nextFinishStep(
+    hasUnfinished: Bool, hasRoutineChanges: Bool, finishAnyway: Bool
+) -> FinishStep {
+    if hasUnfinished && !finishAnyway { return .confirmUnfinished }
+    if hasRoutineChanges { return .chooseRoutineChanges }
+    return finishAnyway ? .finish : .confirm
+}
+
 // MARK: - Finish request + single-fire consumption
 
 /// How the user chose to finish. Recorded by a button (the plain finish
