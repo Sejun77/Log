@@ -117,8 +117,9 @@ final class SessionLayoutUITests: ActiveWorkoutUITestCase {
         closeRest(within: 5)
 
         choose("Finish Workout")
+        assertUnfinishedAlert(partial: 0, skipped: 3)
         shot("finish from the first exercise")
-        app.buttons["Finish"].firstMatch.tap()
+        finishAnyway(partial: 0, skipped: 3)
         let history = app.tabBars.buttons["History"]
         XCTAssertTrue(history.waitForExistence(timeout: 30))
         history.tap()
@@ -129,6 +130,85 @@ final class SessionLayoutUITests: ActiveWorkoutUITestCase {
         shot("history")
         XCTAssertTrue(text("Fixture Bench").exists)
         XCTAssertLessThan(text("Fixture Squat").frame.minY, text("Fixture Bench").frame.minY)
+    }
+
+    /// Return to Workout changes nothing: not the exercise on screen, its sets,
+    /// the skip or the running rest.
+    func test_returningFromTheUnfinishedAlertKeepsTheWorkout() {
+        logSet()
+        XCTAssertTrue(closeRest(within: 5))
+        choose("Jump to Exercise")
+        row("Fixture Squat").swipeLeft()
+        app.buttons["Skip"].firstMatch.tap()
+        XCTAssertTrue(waitForLabel(row("Fixture Squat"), containing: "Skipped"))
+        app.navigationBars.buttons["Close"].tap()
+        let before = restSeconds()
+
+        choose("Finish Workout")
+        assertUnfinishedAlert(partial: 1, skipped: 3)
+        shot("unfinished alert")
+        unfinishedAlert.buttons["Return to Workout"].tap()
+        XCTAssertTrue(unfinishedAlert.waitForNonExistence(timeout: 5))
+        assertOn("Exercise 1 of 3")
+        XCTAssertTrue(text("Logged 1/2 sets").exists)
+        let after = restSeconds()
+        XCTAssertTrue(after <= before && after > before - 60, "\(before) then \(after)")
+        choose("Jump to Exercise")
+        XCTAssertEqual(rowOrder(), ["Fixture Bench", "Fixture Row", "Fixture Curl", "Fixture Squat"])
+        XCTAssertTrue(row("Fixture Squat").label.contains("Skipped"))
+        app.navigationBars.buttons["Close"].tap()
+        XCTAssertTrue(endButton.exists)
+    }
+
+    /// With routine changes too: the alert, then the sheet, with a rest
+    /// running. Cancelling the sheet stays in the workout.
+    func test_finishAnywayThenSaveRoutineChanges() {
+        editBenchToThreeSets()
+        logSet()
+        XCTAssertTrue(closeRest(within: 5))
+        let sheet = app.navigationBars["Save Routine Changes"]
+
+        for _ in 0..<3 {
+            choose("Finish Workout")
+            finishAnyway(partial: 1, skipped: 3)
+            XCTAssertTrue(sheet.waitForExistence(timeout: 10), "The sheet didn't follow the alert.")
+            shot("sheet after the alert")
+            sheet.buttons["Cancel"].tap()
+            XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
+            assertOn("Exercise 1 of 3")
+            XCTAssertTrue(text("Logged 1/3 sets").exists)
+        }
+
+        choose("Finish Workout")
+        finishAnyway(partial: 1, skipped: 3)
+        XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+        app.buttons["Finish This Workout Only"].firstMatch.tap()
+        XCTAssertTrue(startRow.waitForExistence(timeout: 30), "The workout didn't finish.")
+        // The routine still has 2 sets: nothing was saved to it.
+        startWorkout()
+        XCTAssertTrue(text("Logged 0/2 sets").waitForExistence(timeout: 10))
+    }
+
+    /// Nothing left to do: the old dialog, without the alert.
+    func test_completedWorkoutFinishesWithoutTheAlert() {
+        logSet(making: "Logged 1/2 sets")
+        logSet(making: "Logged 2/2 sets")
+        choose("Jump to Exercise")
+        row("Fixture Row").tap()
+        // Each set moves on to the superset's next member: its count shows.
+        logSet(making: "Logged 0/2 sets")
+        logSet(making: "Logged 1/2 sets")
+        logSet(making: "Logged 1/2 sets")
+        logSet(making: "Logged 2/2 sets")
+        choose("Jump to Exercise")
+        row("Fixture Squat").tap()
+        logSet(making: "Logged 1/1 sets")
+        app.buttons["Finish"].firstMatch.tap()
+        XCTAssertTrue(text("Finish this workout?").waitForExistence(timeout: 5))
+        XCTAssertFalse(unfinishedAlert.exists)
+        shot("completed: plain dialog")
+        app.sheets.buttons["Finish"].firstMatch.tap()
+        XCTAssertTrue(startRow.waitForExistence(timeout: 30))
     }
 
     /// Added from inside a superset: offered after it, opened in the full
@@ -225,7 +305,7 @@ final class SessionLayoutUITests: ActiveWorkoutUITestCase {
         relaunch()
         assertOn("Exercise 1 of 4")
         choose("Finish Workout")
-        app.buttons["Finish"].firstMatch.tap()
+        finishAnyway(partial: 1, skipped: 4)
         let history = app.tabBars.buttons["History"]
         XCTAssertTrue(history.waitForExistence(timeout: 30))
         history.tap()
@@ -240,6 +320,17 @@ final class SessionLayoutUITests: ActiveWorkoutUITestCase {
     }
 
     // MARK: - Helpers
+
+    private func editBenchToThreeSets() {
+        let plan = app.cells.buttons.matching(NSPredicate(format: "label CONTAINS 'sets'")).firstMatch
+        XCTAssertTrue(plan.waitForExistence(timeout: 10))
+        plan.tap()
+        let sets = app.steppers["Sets: 2"].firstMatch
+        XCTAssertTrue(sets.waitForExistence(timeout: 10))
+        sets.buttons.element(boundBy: 1).tap()
+        app.navigationBars["Edit Plan"].buttons["Close"].firstMatch.tap()
+        XCTAssertTrue(text("Logged 0/3 sets").waitForExistence(timeout: 10))
+    }
 
     private func pickToAdd(_ name: String) {
         choose("Add Exercise")
@@ -308,6 +399,18 @@ final class SessionLayoutUITests: ActiveWorkoutUITestCase {
     private func logSet() {
         let log = app.buttons.matching(NSPredicate(format: "label == 'Log' AND isEnabled == true")).firstMatch
         tapVisible(log)
+    }
+
+    /// `logSet` for a later set, whose button can be half under the bottom bar.
+    private func logSet(making count: String, line: UInt = #line) {
+        let log = app.buttons.matching(NSPredicate(format: "label == 'Log' AND isEnabled == true")).firstMatch
+        XCTAssertTrue(log.waitForExistence(timeout: 5), count, line: line)
+        let bar = app.buttons["Back"].firstMatch.frame.minY
+        for _ in 0..<4 where log.frame.maxY > bar - 10 { app.swipeUp(velocity: .slow) }
+        log.tap()
+        closeRest(within: 3)
+        for _ in 0..<4 where !text(count).exists { app.swipeDown(velocity: .slow) }
+        XCTAssertTrue(text(count).waitForExistence(timeout: 5), count, line: line)
     }
 
     private func restSeconds() -> Int {

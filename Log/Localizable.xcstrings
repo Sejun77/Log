@@ -3262,6 +3262,54 @@
         }
       }
     },
+    "Finish Anyway" : {
+      "comment" : "Alert shown when finishing a workout with exercises left to do. Continues finishing.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "그대로 완료"
+          }
+        }
+      }
+    },
+    "Partially completed: %lld\nSkipped: %lld" : {
+      "comment" : "Alert shown when finishing a workout with exercises left to do. Numbers of exercises; same words as the History labels.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "일부 완료: %1$lld\n건너뜀: %2$lld"
+          }
+        }
+      }
+    },
+    "Return to Workout" : {
+      "comment" : "Alert shown when finishing a workout with exercises left to do. Closes the alert; the workout goes on.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "운동으로 돌아가기"
+          }
+        }
+      }
+    },
+    "Some exercises are unfinished" : {
+      "comment" : "Alert shown when finishing a workout with exercises left to do. Title.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "완료하지 않은 운동이 있습니다"
+          }
+        }
+      }
+    },
     "Finish this workout?" : {
       "comment" : "Title of the finish dialog, which completes the workout and saves it to History. Korean says 완료, matching the Finish button; the End dialog owns 중단.",
       "extractionState" : "manual",

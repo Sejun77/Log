@@ -50,6 +50,51 @@ enum WorkoutFinalizer {
         return workingIndices.count >= max(1, prescribedWorkingSets) ? .completed : .partial
     }
 
+    /// `status` for a slot of the session, against its effective set count.
+    static func status(
+        of slot: PlanExercise, session: SessionPlan?, logs: [SetLog]
+    ) -> WorkoutItemStatus {
+        status(
+            of: logs,
+            prescribedWorkingSets: SessionPrescription.workingSetCount(
+                session: session, exercise: slot))
+    }
+
+    /// How many of the session's exercises Finish would record as partially
+    /// completed or skipped, for the confirmation shown first (P7).
+    struct Unfinished: Equatable {
+        var partial = 0
+        var skipped = 0
+        var isEmpty: Bool { partial == 0 && skipped == 0 }
+    }
+
+    /// Counts with the rule and the stored sets `finalize` uses, so the
+    /// confirmation agrees with History. An explicit skip doesn't matter here
+    /// either: only logged sets do. Reads only.
+    ///
+    /// Leaves out what the user can't go back to: an unlogged exercise deleted
+    /// from the library (`finalize` doesn't record it) and items without a
+    /// slot in the session.
+    static func unfinished(
+        in workout: Workout, plan: WorkoutPlan, sessionPlans: [UUID: SessionPlan],
+        ctx: ModelContext
+    ) -> Unfinished {
+        let items = workout.items
+        var result = Unfinished()
+        for slot in plan.blocks.flatMap(\.exercises) {
+            let item = items.first { $0.routineSlotID == slot.routineSlotID }
+            if item == nil, fetchExercise(slot.currentExerciseID, in: ctx) == nil { continue }
+            switch status(
+                of: slot, session: sessionPlans[slot.routineSlotID], logs: item?.setLogs ?? [])
+            {
+            case .completed: break
+            case .partial: result.partial += 1
+            case .skipped: result.skipped += 1
+            }
+        }
+        return result
+    }
+
     // MARK: Final prescription
 
     /// The slot as History should record it: its snapshots rewritten with the
@@ -104,8 +149,7 @@ enum WorkoutFinalizer {
                 item, from: final,
                 liveSwappedExercise: swapped ? liveExercise : nil, in: ctx)
 
-            let prescribed = SessionPrescription.workingSetCount(session: session, exercise: slot)
-            item.statusRaw = status(of: item.setLogs, prescribedWorkingSets: prescribed).rawValue
+            item.statusRaw = status(of: slot, session: session, logs: item.setLogs).rawValue
             ordered.append(item)
         }
 

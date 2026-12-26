@@ -228,20 +228,26 @@ struct RoutineChangesSheet: View {
 
 // MARK: - Finish confirmation flow
 
-/// The active workout's finish confirmation: the plain Finish / Cancel dialog
-/// when nothing is pending, the Save Routine Changes sheet when something is,
-/// and the single-fire hand-off to `finish` for both. The caller decides which
-/// to present (`showFinishConfirm` or `routineChangesSheet`).
+/// The active workout's finish confirmation: first the unfinished-exercises
+/// alert when there are any (P7), then the plain Finish / Cancel dialog when
+/// nothing is pending or the Save Routine Changes sheet when something is, and
+/// the single-fire hand-off to `finish`. The caller decides which to present
+/// (`nextFinishStep`).
 ///
-/// Buttons only **record** a `FinishRequest`; `finish` runs on a later
-/// main-actor turn, after the dialog or sheet has gone, so the navigation pop
-/// it ends with cannot race their dismissal.
+/// Buttons only **record** a choice; what follows runs on a later main-actor
+/// turn, after the alert, dialog or sheet has gone, so neither the sheet after
+/// the alert nor the final navigation pop can race a dismissal.
 struct FinishConfirmationFlow: ViewModifier {
     let routineName: String
+    @Binding var unfinished: WorkoutFinalizer.Unfinished?
     @Binding var showFinishConfirm: Bool
     @Binding var routineChangesSheet: RoutineChangesPresentation?
     @Binding var pendingFinish: FinishRequest?
+    /// Finish Anyway was chosen and the alert is gone. Finishes nothing itself.
+    let onFinishAnyway: () -> Void
     let finish: (FinishRequest) -> Void
+
+    @State private var choseFinishAnyway = false
 
     /// What the sheet's bottom action chose. Held until the sheet has fully
     /// dismissed (its `onDismiss`), then moved to `pendingFinish`. Cancel and
@@ -251,6 +257,24 @@ struct FinishConfirmationFlow: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .alert(
+                "Some exercises are unfinished",
+                isPresented: Binding(
+                    get: { unfinished != nil }, set: { if !$0 { unfinished = nil } }),
+                presenting: unfinished
+            ) { _ in
+                Button("Return to Workout", role: .cancel) {}
+                Button("Finish Anyway") { choseFinishAnyway = true }
+            } message: { unfinished in
+                Text("Partially completed: \(unfinished.partial)\nSkipped: \(unfinished.skipped)")
+            }
+            .onChange(of: choseFinishAnyway) { _, chosen in
+                guard chosen else { return }
+                Task { @MainActor in
+                    choseFinishAnyway = false
+                    onFinishAnyway()
+                }
+            }
             .confirmationDialog(
                 "Finish this workout?",
                 isPresented: $showFinishConfirm,
