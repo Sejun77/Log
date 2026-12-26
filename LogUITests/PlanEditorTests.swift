@@ -210,21 +210,23 @@ final class PlanEditorTests: ActiveWorkoutUITestCase {
         XCTAssertTrue(text("W2").exists)
         shot("after keep")
     }
+}
 
-    // MARK: - Helpers
+// MARK: - Steps shared with other active-workout tests
 
-    private func planCard(startingWith label: String) -> XCUIElement {
+extension ActiveWorkoutUITestCase {
+    func planCard(startingWith label: String) -> XCUIElement {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch
     }
 
-    private func openQuickEditor() {
+    func openQuickEditor() {
         let plan = app.cells.buttons.matching(NSPredicate(format: "label CONTAINS 'sets'")).firstMatch
         XCTAssertTrue(plan.waitForExistence(timeout: 10))
         plan.tap()
         XCTAssertTrue(app.navigationBars["Edit Plan"].waitForExistence(timeout: 10))
     }
 
-    private func openFullEditor() {
+    func openFullEditor() {
         openQuickEditor()
         shot("edit plan")
         tapVisible(app.buttons["editFullPlan"].firstMatch)
@@ -232,7 +234,7 @@ final class PlanEditorTests: ActiveWorkoutUITestCase {
         shot("full editor")
     }
 
-    private func chooseExercise(_ name: String) {
+    func chooseExercise(_ name: String) {
         tapVisible(app.buttons["Switch Exercise"].firstMatch)
         let row = app.buttons[name].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 10))
@@ -240,15 +242,15 @@ final class PlanEditorTests: ActiveWorkoutUITestCase {
         row.tap()
     }
 
-    private func stepper(_ label: String) -> XCUIElement { app.steppers[label].firstMatch }
+    func stepper(_ label: String) -> XCUIElement { app.steppers[label].firstMatch }
 
-    private func step(_ label: String, up: Bool) {
+    func step(_ label: String, up: Bool) {
         let element = stepper(label)
         XCTAssertTrue(element.waitForExistence(timeout: 10), label)
         element.buttons.element(boundBy: up ? 1 : 0).tap()
     }
 
-    private func tapRow(_ label: String) {
+    func tapRow(_ label: String) {
         tapVisible(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch)
     }
 

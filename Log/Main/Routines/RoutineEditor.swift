@@ -537,6 +537,12 @@ struct RoutineEditor: View {
     /// Ends the active session before another routine starts. Returns false,
     /// with the session still active and unchanged, when the save failed.
     private func endActiveSessionIfAny() -> Bool {
+        // A set still waiting to be stored would be missing from the record.
+        guard activeGuard.pendingSets.isEmpty else {
+            AppHaptics.play(.actionRejected)
+            showEndSessionFailed = true
+            return false
+        }
         let ended: WorkoutLifecycleService.EndedSession
         do {
             // P3: History is written from the live plan and any session

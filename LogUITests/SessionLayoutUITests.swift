@@ -393,13 +393,15 @@ final class SessionLayoutUITests: ActiveWorkoutUITestCase {
         app.swipeUp()
         shot("history lower")
     }
+}
 
-    // MARK: - Helpers
+// MARK: - Steps shared with other active-workout tests
 
-    private func editBenchToThreeSets() { editBenchPlan() }
+extension ActiveWorkoutUITestCase {
+    func editBenchToThreeSets() { editBenchPlan() }
 
     /// 3 sets instead of 2 and, with `effort`, another RIR than 2.
-    private func editBenchPlan(effort: Bool = false) {
+    func editBenchPlan(effort: Bool = false) {
         let plan = app.cells.buttons.matching(NSPredicate(format: "label CONTAINS 'sets'")).firstMatch
         XCTAssertTrue(plan.waitForExistence(timeout: 10))
         plan.tap()
@@ -415,7 +417,7 @@ final class SessionLayoutUITests: ActiveWorkoutUITestCase {
     }
 
     /// A new order or an added exercise alone opens the sheet, unchecked.
-    private func finishThisWorkoutOnly(offered title: String) {
+    func finishThisWorkoutOnly(offered title: String) {
         XCTAssertTrue(app.navigationBars["Save Routine Changes"].waitForExistence(timeout: 10))
         XCTAssertEqual(check(title).value as? String, "Not selected")
         XCTAssertFalse(app.buttons["Save Selected Changes"].firstMatch.isEnabled)
@@ -423,11 +425,11 @@ final class SessionLayoutUITests: ActiveWorkoutUITestCase {
     }
 
     /// A row of the Save Routine Changes sheet: its title, then its caption.
-    private func check(_ title: String) -> XCUIElement {
+    func check(_ title: String) -> XCUIElement {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
     }
 
-    private func pickToAdd(_ name: String) {
+    func pickToAdd(_ name: String) {
         choose("Add Exercise")
         let exercise = app.buttons[name].firstMatch
         XCTAssertTrue(app.navigationBars["Add Exercise"].waitForExistence(timeout: 5))
@@ -439,13 +441,13 @@ final class SessionLayoutUITests: ActiveWorkoutUITestCase {
         XCTAssertTrue(app.navigationBars[name].waitForExistence(timeout: 5))
     }
 
-    private func positionRow(_ label: String) -> XCUIElement {
+    func positionRow(_ label: String) -> XCUIElement {
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 5), label)
         return row
     }
 
-    private func waitForRows(_ count: Int) -> Bool {
+    func waitForRows(_ count: Int) -> Bool {
         for _ in 0..<10 {
             if rowOrder().count == count { return true }
             usleep(300_000)
@@ -453,33 +455,33 @@ final class SessionLayoutUITests: ActiveWorkoutUITestCase {
         return false
     }
 
-    private var skippedLabel: XCUIElement { app.staticTexts["currentExerciseSkipped"].firstMatch }
+    var skippedLabel: XCUIElement { app.staticTexts["currentExerciseSkipped"].firstMatch }
 
-    private func choose(_ item: String) {
+    func choose(_ item: String) {
         app.buttons["sessionExerciseMenu"].firstMatch.tap()
         let button = app.buttons[item].firstMatch
         XCTAssertTrue(button.waitForExistence(timeout: 5), item)
         button.tap()
     }
 
-    private func assertOn(_ position: String, line: UInt = #line) {
+    func assertOn(_ position: String, line: UInt = #line) {
         XCTAssertTrue(text(position).waitForExistence(timeout: 5), position, line: line)
     }
 
     /// A row of the Jump sheet: its label is the name, then the progress.
-    private func row(_ name: String) -> XCUIElement {
+    func row(_ name: String) -> XCUIElement {
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name + ", Logged")).firstMatch
         _ = row.waitForExistence(timeout: 5)
         return row
     }
 
-    private func rowOrder() -> [String] {
+    func rowOrder() -> [String] {
         let rows = app.buttons.matching(NSPredicate(format: "label CONTAINS ', Logged'"))
         _ = rows.firstMatch.waitForExistence(timeout: 5)
         return rows.allElementsBoundByIndex.map { $0.label.components(separatedBy: ",").first ?? "" }
     }
 
-    private func drag(_ name: String, above target: String) {
+    func drag(_ name: String, above target: String) {
         func handle(_ name: String) -> XCUICoordinate {
             let cell = app.cells.containing(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
             XCTAssertTrue(cell.waitForExistence(timeout: 5), name)
@@ -491,13 +493,13 @@ final class SessionLayoutUITests: ActiveWorkoutUITestCase {
             withVelocity: .slow, thenHoldForDuration: 0.4)
     }
 
-    private func logSet() {
+    func logSet() {
         let log = app.buttons.matching(NSPredicate(format: "label == 'Log' AND isEnabled == true")).firstMatch
         tapVisible(log)
     }
 
     /// `logSet` for a later set, whose button can be half under the bottom bar.
-    private func logSet(making count: String, line: UInt = #line) {
+    func logSet(making count: String, line: UInt = #line) {
         let log = app.buttons.matching(NSPredicate(format: "label == 'Log' AND isEnabled == true")).firstMatch
         XCTAssertTrue(log.waitForExistence(timeout: 5), count, line: line)
         let bar = app.buttons["Back"].firstMatch.frame.minY
@@ -508,22 +510,22 @@ final class SessionLayoutUITests: ActiveWorkoutUITestCase {
         XCTAssertTrue(text(count).waitForExistence(timeout: 5), count, line: line)
     }
 
-    private func restSeconds() -> Int {
+    func restSeconds() -> Int {
         let label = app.navigationBars.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Rest'")).firstMatch
         XCTAssertTrue(label.waitForExistence(timeout: 5), "No rest is running.")
         return Int(label.label.filter(\.isNumber)) ?? -1
     }
 
-    private func waitForLabel(_ element: XCUIElement, containing text: String) -> Bool {
+    func waitForLabel(_ element: XCUIElement, containing text: String) -> Bool {
         let predicate = NSPredicate(format: "label CONTAINS %@", text)
         return XCTWaiter().wait(for: [expectation(for: predicate, evaluatedWith: element)], timeout: 5) == .completed
     }
 
-    private func relaunch() {
+    func relaunch() {
         app.terminate()
         launch([])
         closeRest(within: 5)
-        resumeWorkout()
+        XCTAssertTrue(endButton.waitForExistence(timeout: 30), "The workout didn't open by itself.")
         closeRest()
     }
 }

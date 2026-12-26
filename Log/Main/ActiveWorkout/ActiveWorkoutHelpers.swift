@@ -629,6 +629,13 @@ func activeWorkoutPlanSource(
     return hasLiveActivePlan ? .liveActiveSession : .coldRestartRebuild
 }
 
+/// Whether `item` holds the sets of the exercise `slot` has now, not of one it
+/// was switched from. The slot already matches; an item whose exercise was
+/// deleted can only be told by that. Pure.
+func recordsCurrentExercise(_ item: WorkoutItem, of slot: PlanExercise) -> Bool {
+    item.exercise.map { $0.id == slot.currentExerciseID } ?? true
+}
+
 // MARK: - Slot lookup (Phase 6.C1 follow-up: duplicate-Exercise superset)
 
 /// Locate the `(blockIndex, exerciseIndex)` of the plan slot whose

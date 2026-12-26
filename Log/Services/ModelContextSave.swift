@@ -24,6 +24,11 @@ import SwiftData
 /// held by views stay valid and read the stored values again. Pinned by
 /// `WorkoutLifecycleServiceTests` and `RoutineTemplateUpdateTests`.
 ///
+/// Refetching reads whole tables. An operation that can take its own changes
+/// back does so in `takingBack`, called just before the rollback: the instances
+/// then already show the stored values, and a fetch of one row is enough
+/// (`SetLogWriter`).
+///
 /// `rollback()` also traps inside SwiftData ("Unexpected backing data for
 /// snapshot creation") when a pending delete cascaded to objects the context
 /// never loaded, so `mutate` must only delete objects whose cascade the
@@ -39,6 +44,7 @@ enum ModelContextSave {
         in ctx: ModelContext,
         save: Save = live,
         refreshing types: [any PersistentModel.Type],
+        takingBack: (() -> Void)? = nil,
         _ mutate: () -> Void
     ) throws {
         if ctx.hasChanges {
@@ -48,6 +54,7 @@ enum ModelContextSave {
         do {
             try save(ctx)
         } catch {
+            takingBack?()
             ctx.rollback()
             for type in types {
                 refetch(type, in: ctx)

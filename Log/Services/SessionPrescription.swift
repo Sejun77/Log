@@ -372,11 +372,20 @@ struct SessionPlanSaveState: Equatable {
     /// The exercise layout's last persist failed (P5): order, skips and
     /// position. Kept apart so the message and the retry match what is unsaved.
     var isLayoutUnsaved = false
+    /// Sets logged or undone whose save failed, with their values. They are in
+    /// neither the store nor the context: a retry writes them again
+    /// (`SetLogWriter`), so none is ever stored twice.
+    var pendingSets = PendingSets()
 
-    var isUnsaved: Bool { failure != nil || isLayoutUnsaved }
+    var isUnsaved: Bool { failure != nil || isLayoutUnsaved || !pendingSets.isEmpty }
 
     /// What the unsaved banner says is not stored.
     var bannerTitle: String {
+        if !pendingSets.isEmpty {
+            return failure == nil && !isLayoutUnsaved
+                ? String(localized: "Logged sets not saved")
+                : String(localized: "Logged sets and other changes not saved")
+        }
         switch (failure != nil, isLayoutUnsaved) {
         case (true, true):
             return String(localized: "Plan and exercise list changes not saved")
@@ -396,8 +405,8 @@ struct SessionPlanSaveState: Equatable {
     /// retrying, so the user chooses between staying and leaving with the
     /// last saved plans.
     var saveAndExitBlocker: WorkoutExitFailure? {
-        // The layout always encodes, so only a save can have failed.
-        if isLayoutUnsaved { return .saveAndExit }
+        // Sets and the layout always encode, so only a save can have failed.
+        if isLayoutUnsaved || !pendingSets.isEmpty { return .saveAndExit }
         switch failure {
         case nil: return nil
         case .save: return .saveAndExit

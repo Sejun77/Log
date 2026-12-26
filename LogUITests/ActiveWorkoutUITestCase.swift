@@ -39,6 +39,8 @@ class ActiveWorkoutUITestCase: XCTestCase {
 
     func discardSessionLeftByPreviousTest() {
         guard !startRow.waitForExistence(timeout: 20) else { return }
+        // It opens by itself, perhaps with its rest on top.
+        closeRest()
         resumeWorkout()
         closeRest()
         endButton.tap()
