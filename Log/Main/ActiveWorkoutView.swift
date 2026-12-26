@@ -451,18 +451,16 @@ struct ActiveWorkoutView: View {
                 let slotID = ex.routineSlotID
                 cardioSlots.append(slotID)
 
-                // A slot swapped mid-session carries logs and persisted drafts
-                // belonging to a *different* exercise, so neither may be
-                // restored onto it — exactly as the parent rehydrate skips it.
-                // Target seeding still applies afterwards: that reads the
-                // slot's **adapted** plan, which already describes the
-                // switched-in exercise. Skipping seeding too would make a
-                // resume disagree with the live view, which is the class of bug
-                // Slice 6 is about.
-                if ex.originalExerciseID != ex.currentExerciseID { continue }
+                // As in the parent rehydrate: a switched slot's logged sets are
+                // the new exercise's and are restored, while its persisted
+                // drafts may be the replaced one's and aren't. Target seeding
+                // applies afterwards either way: it reads the slot's
+                // **adapted** plan, which describes the switched-in exercise.
+                let isSwitched = ex.originalExerciseID != ex.currentExerciseID
 
                 let item = itemsByExerciseID[slotID]
                     ?? workout?.items.first(where: { $0.routineSlotID == slotID })
+                if let item, !recordsCurrentExercise(item, of: ex) { continue }
                 var perSet = drafts[slotID] ?? [:]
 
                 let setCount = effectiveSetCount(
@@ -475,7 +473,7 @@ struct ActiveWorkoutView: View {
                     if let loggedSet, loggedSet.hasCardioMetrics {
                         perSet[i] = CardioEntryDraft(
                             logged: loggedSet, displayUnit: displayUnit)
-                    } else if loggedSet == nil,
+                    } else if loggedSet == nil, !isSwitched,
                         let snapshot = parentDraftStore?.load(
                             slotID: slotID, setIndex: i),
                         let restored = CardioEntryDraft(
@@ -877,12 +875,6 @@ struct ActiveWorkoutView: View {
                 // format; this slice preserves it byte-for-byte).
                 let exerciseID = ex.id
 
-                // 🔒 Fix 2: if the exercise in this slot was swapped in this session,
-                // do NOT pull in logs from the workout (they belong to a different exercise).
-                if ex.originalExerciseID != ex.currentExerciseID {
-                    continue
-                }
-
                 var perSet = inputs[slotID] ?? [:]
 
                 // Primary: use pre-built cache (same key as suggestedDropWeight).
@@ -891,6 +883,13 @@ struct ActiveWorkoutView: View {
                 // by routineSlotID so rehydration is never silently skipped.
                 let item: WorkoutItem? = itemsByExerciseID[slotID]
                     ?? workout?.items.first(where: { $0.routineSlotID == ex.routineSlotID })
+                // Never the sets of an exercise the slot no longer has. A
+                // switched slot has a new item for its new exercise, whose
+                // sets count like any other's.
+                if let item, !recordsCurrentExercise(item, of: ex) { continue }
+                // A switch leaves the replaced exercise's typed values in the
+                // draft store, so those aren't restored onto the new one.
+                let isSwitched = ex.originalExerciseID != ex.currentExerciseID
 
                 if let item = item {
                     // Exclude sub-drops (subIndex != nil) from the main logged-set tracking.
@@ -951,7 +950,7 @@ struct ActiveWorkoutView: View {
                         let duration =
                             log.durationSeconds.map(String.init) ?? ""
                         perSet[i] = (reps, weight, duration)
-                    } else if let draft =
+                    } else if !isSwitched, let draft =
                         // Phase 5.2-B — dual-read: prefer the new
                         // routineSlotID-keyed entry, fall back to the
                         // legacy Exercise.id-keyed entry for in-flight
