@@ -584,8 +584,21 @@ Simulator only (iPhone 17 / iOS 26.5, disposable devices). No schema change and 
 - **Latency:** still one save for a set that works. Main thread blocked per logged set, optimized Simulator builds, 22 samples each, alternating: median 302 ms at `068460d`, 291 ms now, same range. Unchanged within noise; this says nothing about the phone.
 - **Remaining:**
   - Not kept when the app is closed before a retry: drop reps, and typed values of a switched exercise.
-  - Undoing a stored set still leaves its `SetLog` row in the store, attached to nothing, as it always has. That may be where the 207 disconnected sets found in P1 come from. Not changed, and no existing row touched.
+  - ~~Undoing a stored set still leaves its `SetLog` row in the store, attached to nothing.~~ Fixed, see the next notes.
   - Other `try? save()` calls that insert (switching an exercise, routine editing) could still leave stray rows after a real failure.
+
+### Disconnected set records (2026-12-26)
+
+- **Cause, confirmed in the running app before the fix:** taking a record out of its parent's list only detaches it. The cascade rules act when the parent is deleted. Three operations did only that:
+  - **Undo** of a set, drop or warm-up left the set.
+  - **Switching an exercise** left the replaced entry, with its sets and plan snapshot. A superset partner's sets cleared by the switch were left as well.
+- **Fix:** `SetLogWriter.delete` detaches and deletes; Undo, the switch and the superset clean-up use it. Undo is still one save. When it fails, the set is back in memory and still in the store, and the Undo waits like any other unsaved set.
+- **Checked and already right:** removing an added exercise, Discard, deleting from History (each deletes the parent, and the cascade does the rest), and Finish, which replaces plan snapshots.
+- **Existing disconnected records are untouched:** no clean-up runs, and nothing looks for them. The backup had 5 entries, with 1 set and 1 snapshot each, and 207 sets.
+  - What is established: Undo produces lone sets like the 207, and a switch entries like the 5. Both operations did so before Milestone 1.
+  - What isn't: that these records came from there. A failed save followed by a retry also leaves lone rows, and the records say nothing about their origin.
+- **Evidence:** `SetSaveFailureTests`, now 20 tests, on a store on disk, counts every row and asks SQLite for disconnected ones after Undo of each kind, failed Undo and retries, a context that loaded nothing, Undo then Finish or Discard, and switching; an older workout with the same exercise and slot stays unchanged. `WorkoutIntegrationTests`: 2 new UI tests, which failed before the fix, and the same check at the end of three existing ones. Full `LogTests` (3,077 tests, 1 opt-in skip): 0 failures in Debug and with `-O`. UI tests: 32 of 33 passed in the full run; `test_skippingIsReversibleAndLoggingUnskips` lost a tap on its open menu, which has nothing to do with this change, and passed 3 of 3 when run again. Debug and Release Simulator builds succeed.
+- **Remaining:** a switch that can't be saved and is retried leaves one empty, disconnected entry per failed attempt, without sets or plan. That is the copying of rejected inserts described above, not this defect. Fixing it means letting whole switches wait as sets do.
 
 ## 8. Agent handoff rules
 
