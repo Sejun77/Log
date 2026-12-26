@@ -1,6 +1,6 @@
 # Log — Active Workout and History Editing Roadmap
 
-**Status:** P0 and P0.1 merged into `main` (merge `57e171f`), P1 merged (merge `c14d786`), 2026-12-24; P2 and P2.1 merged (merge `68a3cb0`), 2026-12-24. P3 merged (merge `57124e9`), 2026-12-24. **Milestone 1 complete.** P4 merged (merge `e442c36`), 2026-12-25. P5 merged (merge `bafe468`), 2026-12-25. P6 merged (merge `5800841`), 2026-12-25. Milestone 2 in progress; P7 done on its branch, not merged; P8 not started.  
+**Status:** P0 and P0.1 merged into `main` (merge `57e171f`), P1 merged (merge `c14d786`), 2026-12-24; P2 and P2.1 merged (merge `68a3cb0`), 2026-12-24. P3 merged (merge `57124e9`), 2026-12-24. **Milestone 1 complete.** P4 merged (merge `e442c36`), 2026-12-25. P5 merged (merge `bafe468`), 2026-12-25. P6 merged (merge `5800841`), 2026-12-25. P7 merged (merge `32e2189`), 2026-12-26. Milestone 2 in progress; P8 not started.  
 **Last consolidated:** 2026-12-24  
 **Source:** User-approved product decisions and Claude's read-only architecture audit.  
 **Purpose:** Durable source of truth for implementation, independent of chat context.
@@ -165,7 +165,7 @@ Checklist values indicate completion only when implementation and appropriate ve
 | P4 | Merged | slice 1 `b85ed4a`, slice 2 `47aae03`; merge `e442c36` (pushed) | 2026-12-25: `SessionPlanEditingTests` 23 (new). Full `LogTests` (2,942 tests, 1 opt-in skip): 0 failures in Debug and with `-O`, run one after the other; `MainThreadStallMonitorTests.test_recordsALongPass`, which failed under parallel load in slice 1, passes in both. `PlanEditorTests` (5 UI tests) pass on disposable Simulators. Debug and Release Simulator builds succeed. | See P4 slice 1 and slice 2 notes below |
 | P5 | Merged | slice 1 `a3a5c3d`, slice 2 `19dff5d`; merge `bafe468` (pushed) | 2026-12-25: `SessionLayoutTests` 31 (new). Full `LogTests` (2,974 tests, 1 opt-in skip): 0 failures in Debug and with `-O`, run one after the other. UI tests on disposable Simulators: `SessionLayoutUITests` 4 (new) and `PlanEditorTests` 5 pass. Debug and Release Simulator builds succeed. | See P5 slice 1 and slice 2 notes below |
 | P6 | Merged | slice 1 `bb5221e`, slice 2 `f3ea7f5`; merge `5800841` (pushed) | 2026-12-25: `SessionAddedExerciseTests` 24 (new). Full `LogTests` (2,998 tests, 1 opt-in skip): 0 failures in Debug and with `-O`, run one after the other. UI tests on disposable Simulators: `SessionLayoutUITests` 6 (2 new) and `PlanEditorTests` 5 pass. Debug and Release Simulator builds succeed. | See P6 slice 1 and slice 2 notes below |
-| P7 | Done, not merged | `feature/p7-unfinished-confirmation` | 2026-12-26: `UnfinishedWorkoutTests` 16 (new). Full `LogTests` (3,014 tests, 1 opt-in skip): 0 failures in Debug and with `-O`, run one after the other. UI tests on disposable Simulators: `SessionLayoutUITests` 9 (3 new) and `PlanEditorTests` 5 pass. Debug and Release Simulator builds succeed. | See P7 notes below |
+| P7 | Merged | `7a364d8`; merge `32e2189` (pushed) | 2026-12-26: `UnfinishedWorkoutTests` 16 (new). Full `LogTests` (3,014 tests, 1 opt-in skip): 0 failures in Debug and with `-O`, run one after the other. UI tests on disposable Simulators: `SessionLayoutUITests` 9 (3 new) and `PlanEditorTests` 5 pass. Debug and Release Simulator builds succeed. | See P7 notes below |
 | P8 | Not started | — | — | |
 | P9 | Not started | — | — | |
 | P10 | Not started | — | — | |
@@ -470,6 +470,7 @@ Checklist values indicate completion only when implementation and appropriate ve
 
 ### P7 notes: unfinished-workout confirmation (2026-12-26)
 
+- **Merge:** merged into `main` with `--no-ff` as `32e2189` (base `b3ed1a6`) and pushed 2026-12-26. The merged tree is identical to the tested `7a364d8`, so tests were not re-run.
 - **Counting** (`WorkoutFinalizer.unfinished`): each exercise of the session goes through the same `status` function Finish uses, over the same stored sets and effective set count. The tests compare the counts with the statuses Finish then records. The status rules are unchanged: an explicit skip doesn't matter, warm-ups alone are partial, and drops never count as working sets. It only reads.
 - **Alert:** "Some exercises are unfinished", with the numbers of partially completed and skipped exercises, **Return to Workout** and **Finish Anyway** (en/ko). It is an alert, not a confirmation dialog, because iOS 26 hides a dialog's Cancel button.
 - **Order** (`nextFinishStep`):
