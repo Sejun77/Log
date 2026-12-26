@@ -112,6 +112,16 @@ struct AppStoreFile {
         Int(try run("SELECT COUNT(*) FROM \(table)").first?.first ?? "") ?? -1
     }
 
+    /// Records attached to nothing: exercise entries without a workout, sets
+    /// without an entry, plan snapshots without one.
+    func disconnected() throws -> [Int] {
+        try [
+            "SELECT COUNT(*) FROM ZWORKOUTITEM WHERE Z14ITEMS IS NULL",
+            "SELECT COUNT(*) FROM ZSETLOG WHERE Z15SETLOGS IS NULL OR Z15SETLOGS NOT IN (SELECT Z_PK FROM ZWORKOUTITEM)",
+            "SELECT COUNT(*) FROM ZPLANNEDPRESCRIPTIONSNAPSHOT WHERE Z_PK NOT IN (SELECT ZPLANNEDPRESCRIPTIONSNAPSHOT FROM ZWORKOUTITEM WHERE ZPLANNEDPRESCRIPTIONSNAPSHOT IS NOT NULL)",
+        ].map { Int(try run($0).first?.first ?? "") ?? -1 }
+    }
+
     /// Unfinished workouts and the app's state, e.g. "1 active".
     func session() throws -> String {
         let open = try run("SELECT COUNT(*) FROM ZWORKOUT WHERE ZCOMPLETEDAT IS NULL")

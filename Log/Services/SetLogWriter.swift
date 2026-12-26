@@ -142,13 +142,39 @@ enum SetLogWriter {
                 case .log(let values):
                     takeBack.append(write(values, to: entry.ref, of: owner))
                 case .remove:
-                    let removed = owner.setLogs.filter { matches($0, entry.ref) }
-                    owner.setLogs.removeAll { matches($0, entry.ref) }
+                    let removed = delete(from: owner, in: ctx) { matches($0, entry.ref) }
                     takeBack.append { owner.setLogs.append(contentsOf: removed) }
                 }
             }
         }
         return result
+    }
+
+    // MARK: Deleting
+    //
+    // Taking a record out of its parent's list only detaches it: the cascade
+    // rules act when the parent is deleted. The record itself has to be deleted
+    // too, or it stays in the store, attached to nothing.
+
+    /// Deletes the item's sets that match. Mutates only. Returns them.
+    @discardableResult
+    static func delete(
+        from item: WorkoutItem, in ctx: ModelContext, where matches: (SetLog) -> Bool
+    ) -> [SetLog] {
+        let removed = item.setLogs.filter(matches)
+        item.setLogs.removeAll(where: matches)
+        removed.forEach { ctx.delete($0) }
+        return removed
+    }
+
+    /// Deletes an exercise's entry with its sets and plan snapshot (the
+    /// cascade): the exercise in its slot was switched. Mutates only.
+    static func delete(_ item: WorkoutItem, from workout: Workout, in ctx: ModelContext) {
+        // Loaded first, as before every cascade (see `ModelContextSave`).
+        for log in item.setLogs { _ = log.reps }
+        _ = item.plannedPrescriptionSnapshot?.sets
+        workout.items.removeAll { $0 === item }
+        ctx.delete(item)
     }
 
     /// The row itself, and for a parent set its drops.

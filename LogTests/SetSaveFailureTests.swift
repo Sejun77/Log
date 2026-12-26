@@ -242,18 +242,238 @@ final class SetSaveFailureTests: ActiveSessionTestCase {
         XCTAssertEqual(try persisted(SetLog.self).first?.cardioMetrics, CardioMetrics())
     }
 
-    func testAFailedUndoWaitsAndTakesTheDropsAlong() throws {
+    // MARK: - Undo
+
+    /// Every record and what it is attached to, by the store itself.
+    private func disconnected() throws -> [String] {
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        sqlite3_open(storeURL.path, &db)
+        var found: [String] = []
+        for (name, query) in [
+            ("item", "SELECT Z_PK FROM ZWORKOUTITEM WHERE Z14ITEMS IS NULL"),
+            ("set", "SELECT Z_PK FROM ZSETLOG WHERE Z15SETLOGS IS NULL OR Z15SETLOGS NOT IN (SELECT Z_PK FROM ZWORKOUTITEM)"),
+            ("plan", "SELECT Z_PK FROM ZPLANNEDPRESCRIPTIONSNAPSHOT WHERE Z_PK NOT IN (SELECT ZPLANNEDPRESCRIPTIONSNAPSHOT FROM ZWORKOUTITEM WHERE ZPLANNEDPRESCRIPTIONSNAPSHOT IS NOT NULL)"),
+        ] {
+            var statement: OpaquePointer?
+            defer { sqlite3_finalize(statement) }
+            guard sqlite3_prepare_v2(db, query, -1, &statement, nil) == SQLITE_OK else {
+                throw NSError(domain: String(cString: sqlite3_errmsg(db)), code: 1)
+            }
+            while sqlite3_step(statement) == SQLITE_ROW {
+                found.append("\(name) \(sqlite3_column_int64(statement, 0))")
+            }
+        }
+        return found
+    }
+
+    /// An older finished workout with the same exercises, which nothing here
+    /// may touch.
+    private func olderWorkout(_ s: Session) throws -> () throws -> [String] {
+        let bench = try XCTUnwrap(s.routine.blocks.first?.exercises.first?.exercise)
+        let item = WorkoutItem(exercise: bench, setLogs: (0..<3).map {
+            SetLog(indexInExercise: $0, reps: 20 + $0, weight: 40)
+        })
+        item.exerciseNameSnapshot = "Bench"
+        // The same slot, as when the routine was done before.
+        item.routineSlotID = s.id("Bench")
+        let older = Workout(routineName: "Older", items: [item])
+        older.completedAt = Date(timeIntervalSince1970: 1_700_000_000)
+        context.insert(older)
+        try context.save()
+        let id = older.id
+        return { [self] in
+            try persisted(Workout.self).first { $0.id == id }?.items.flatMap(describe).sorted() ?? []
+        }
+    }
+
+    func testUndoDeletesTheRecordOfASetADropOrAWarmUp() throws {
         let s = try start()
+        let older = try olderWorkout(s)
+        let before = try older()
+        XCTAssertEqual(before.count, 3)
+        try record(s, .log(SetValues(kind: .warmup, reps: 5)), ref(s, "Bench", -1))
+        for i in 0..<3 { try log(s, "Bench", i) }
+        for drop in 1...2 { try log(s, "Bench", 2, reps: 5, drop: drop) }
+        try log(s, "Row", 0)
+        let save = ScriptedSave(failOn: [])
+
+        func undo(_ ref: SetRef, leaves expected: [String]) throws {
+            XCTAssertTrue(try record(s, .remove, ref, save: save.save))
+            XCTAssertEqual(try stored(s), expected)
+            XCTAssertEqual(inMemory(s), expected)
+            XCTAssertEqual(try persisted(SetLog.self).count, expected.count + before.count)
+            XCTAssertEqual(try disconnected(), [])
+        }
+        try undo(ref(s, "Bench", -1), leaves: [
+            "Bench 0 0 8", "Bench 1 0 8", "Bench 2 0 8", "Bench 2 1 5", "Bench 2 2 5", "Row 0 0 8"])
+        try undo(ref(s, "Bench", 2, drop: 2), leaves: [
+            "Bench 0 0 8", "Bench 1 0 8", "Bench 2 0 8", "Bench 2 1 5", "Row 0 0 8"])
+        // A parent takes its drop along.
+        try undo(ref(s, "Bench", 2), leaves: ["Bench 0 0 8", "Bench 1 0 8", "Row 0 0 8"])
+        // Not the last one: the others keep their numbers.
+        try undo(ref(s, "Bench", 0), leaves: ["Bench 1 0 8", "Row 0 0 8"])
+        XCTAssertEqual(save.calls, 4, "one save each")
+        XCTAssertEqual(try older(), before)
+    }
+
+    /// The set stays, in memory and in the store, until it can be deleted; then
+    /// it goes once.
+    func testAFailedUndoKeepsTheSetUntilARetryWorks() throws {
+        let s = try start()
+        let older = try olderWorkout(s)
+        let before = try older()
         try log(s, "Bench", 0)
-        try log(s, "Bench", 1)
+        try log(s, "Bench", 1, reps: 7)
         try log(s, "Bench", 1, reps: 5, drop: 1)
-        try reject("UPDATE")
+        let all = try stored(s)
+        try reject("DELETE")
         XCTAssertFalse(try record(s, .remove, ref(s, "Bench", 1)))
-        XCTAssertEqual(inMemory(s).count, 3)
-        XCTAssertEqual(try stored(s).count, 3)
+        for _ in 0..<3 {
+            XCTAssertFalse(try record(s, nil))
+            XCTAssertFalse(context.hasChanges)
+            XCTAssertEqual(inMemory(s), all, "readable and unchanged")
+            XCTAssertEqual(try stored(s), all)
+            try s.layout.persist(in: context)
+        }
+        XCTAssertEqual(pending.refs, [ref(s, "Bench", 1)])
         try allow()
         XCTAssertTrue(try record(s, nil))
         XCTAssertEqual(try stored(s), ["Bench 0 0 8"])
+        XCTAssertEqual(try persisted(SetLog.self).count, 1 + before.count)
+        XCTAssertEqual(try disconnected(), [])
+        XCTAssertEqual(try older(), before)
+    }
+
+    /// A set undone and logged again while nothing can be saved is one set, with
+    /// the new values.
+    func testUndoAndLogAgainWhileSavingFails() throws {
+        let s = try start()
+        try log(s, "Bench", 0)
+        try reject("DELETE")
+        XCTAssertFalse(try record(s, .remove, ref(s, "Bench", 0)))
+        // An update, which this store still accepts.
+        XCTAssertTrue(try log(s, "Bench", 0, reps: 11))
+        XCTAssertTrue(pending.isEmpty)
+        XCTAssertEqual(try stored(s), ["Bench 0 0 11"])
+        try allow()
+        XCTAssertTrue(try record(s, .remove, ref(s, "Bench", 0)))
+        XCTAssertTrue(try log(s, "Bench", 0, reps: 12))
+        XCTAssertEqual(try stored(s), ["Bench 0 0 12"])
+        XCTAssertEqual(try persisted(SetLog.self).count, 1)
+        XCTAssertEqual(try disconnected(), [])
+    }
+
+    /// After a relaunch the context has loaded none of it, where a rollback of
+    /// deletions traps most easily.
+    func testUndoInAContextThatLoadedNothing() throws {
+        let s = try start()
+        for i in 0..<2 { try log(s, "Bench", i) }
+        let fresh = ModelContext(container)
+        fresh.autosaveEnabled = false
+        let id = s.workout.id
+        let workout = try XCTUnwrap(
+            try fresh.fetch(FetchDescriptor<Workout>(predicate: #Predicate { $0.id == id })).first)
+        let item = try XCTUnwrap(workout.items.first)
+        var sets = PendingSets()
+        sets.add(.remove, to: ref(s, "Bench", 1))
+        func undo() throws {
+            _ = try SetLogWriter.write(
+                sets, to: workout, item: { _ in item }, newItem: { _ in nil }, in: fresh)
+        }
+        try reject("DELETE")
+        for _ in 0..<2 {
+            XCTAssertThrowsError(try undo())
+            XCTAssertEqual(item.setLogs.map(\.reps), [8, 8])
+        }
+        try allow()
+        try undo()
+        XCTAssertEqual(item.setLogs.map(\.indexInExercise), [0])
+        XCTAssertEqual(try stored(s), ["Bench 0 0 8"])
+        XCTAssertEqual(try disconnected(), [])
+    }
+
+    func testUndoThenFinishOrDiscardLeavesAWholeStore() throws {
+        for finishes in [true, false] {
+            tearDown()
+            setUp()
+            items = [:]
+            let s = try start()
+            let older = try olderWorkout(s)
+            let before = try older()
+            for i in 0..<3 { try log(s, "Bench", i) }
+            try log(s, "Row", 0)
+            try record(s, .remove, ref(s, "Bench", 2))
+            try record(s, .remove, ref(s, "Row", 0))
+            try s.layout.persist(in: context)
+            if finishes {
+                try finish(s)
+                let statuses = try recorded(s).flatMap(\.items).map(\.status)
+                XCTAssertEqual(statuses.first, .partial)
+                XCTAssertEqual(statuses.filter { $0 == .skipped }.count, 4)
+                XCTAssertEqual(try stored(s), ["Bench 0 0 8", "Bench 1 0 8"])
+            } else {
+                try WorkoutLifecycleService.discard(
+                    workout: s.workout, appState: s.appState, in: context, history: HistoryRevision())
+                XCTAssertEqual(try rowCounts(), [1, 3, 0], "only the older workout")
+            }
+            XCTAssertEqual(try disconnected(), [])
+            XCTAssertEqual(try older(), before)
+        }
+    }
+
+    // MARK: - Switching
+
+    /// What `swapExercise` does to the records: the old entry goes with its sets
+    /// and plan, a superset partner's sets that no longer fit go, a new entry
+    /// comes.
+    private func switchBench(_ s: Session) throws {
+        let old = try XCTUnwrap(items[s.id("Bench")])
+        SetLogWriter.delete(old, from: s.workout, in: context)
+        let partner = try XCTUnwrap(items[s.id("Row")])
+        SetLogWriter.delete(from: partner, in: context) { $0.indexInExercise == 1 }
+        let dip = try XCTUnwrap(try context.fetch(FetchDescriptor<Exercise>()).first { $0.name == "Plank" })
+        let new = WorkoutItem(exercise: dip, setLogs: [])
+        new.exerciseNameSnapshot = "Plank"
+        new.routineSlotID = s.id("Bench")
+        s.workout.items.append(new)
+        items[s.id("Bench")] = new
+    }
+
+    func testSwitchingDeletesTheOldEntryWithItsSetsAndPlan() throws {
+        let s = try start()
+        let older = try olderWorkout(s)
+        let before = try older()
+        for i in 0..<2 { try log(s, "Bench", i) }
+        try log(s, "Bench", 1, drop: 1)
+        for i in 0..<2 { try log(s, "Row", i) }
+        XCTAssertEqual(try rowCounts(), [3, 8, 2])
+        try switchBench(s)
+        try context.save()
+        XCTAssertEqual(try stored(s), ["Row 0 0 8"])
+        XCTAssertEqual(try rowCounts(), [3, 4, 1])
+        XCTAssertEqual(try disconnected(), [])
+        XCTAssertEqual(try older(), before)
+        XCTAssertTrue(try log(s, "Bench", 0, reps: 3))
+        XCTAssertEqual(try stored(s), ["Plank 0 0 3", "Row 0 0 8"])
+    }
+
+    /// A switch that can't be saved deletes nothing yet; a later save does.
+    func testASwitchThatFailsToSave() throws {
+        let s = try start()
+        for i in 0..<2 { try log(s, "Bench", i); try log(s, "Row", i) }
+        let all = try stored(s)
+        try reject("DELETE")
+        try switchBench(s)
+        for _ in 0..<2 { XCTAssertThrowsError(try context.save()) }
+        XCTAssertEqual(try stored(s), all)
+        try allow()
+        try context.save()
+        XCTAssertEqual(try stored(s), ["Row 0 0 8"])
+        XCTAssertEqual(try persisted(SetLog.self).count, 1)
+        // Known: SwiftData also writes the new entry once per failed attempt,
+        // empty and attached to nothing. No set or plan is left behind.
+        XCTAssertTrue(try disconnected().allSatisfy { $0.hasPrefix("item") })
     }
 
     /// Undoing a set that never reached the store: nothing is left to save.

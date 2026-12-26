@@ -141,6 +141,7 @@ final class WorkoutIntegrationTests: ActiveWorkoutUITestCase {
         let sets = try store.routine()
         XCTAssertEqual(sets.map { String($0.dropLast(2)) }, ["0 Fixture Run", "1 Fixture Bench", "2 Fixture Plank"])
         XCTAssertEqual(sets[1], "1 Fixture Bench 4")
+        XCTAssertEqual(try store.disconnected(), [0, 0, 0])
 
         // History says so too.
         app.tabBars.buttons["History"].tap()
@@ -312,6 +313,7 @@ final class WorkoutIntegrationTests: ActiveWorkoutUITestCase {
         finishAnyway(partial: 0, skipped: 3)
         XCTAssertTrue(startRow.waitForExistence(timeout: 30))
         XCTAssertEqual(try store.sets(), both)
+        XCTAssertEqual(try store.disconnected(), [0, 0, 0])
     }
 
     /// Warm-ups, sets and drops alike; undoing a waiting one forgets it, and
@@ -417,6 +419,7 @@ final class WorkoutIntegrationTests: ActiveWorkoutUITestCase {
             "3 Fixture Squat 1",
         ])
         XCTAssertEqual(try store.items().count, 5)
+        XCTAssertEqual(try store.disconnected(), [0, 0, 0])
     }
 
     /// An added exercise that couldn't be taken out, and a workout that
@@ -487,6 +490,81 @@ final class WorkoutIntegrationTests: ActiveWorkoutUITestCase {
         try store.allowWrites()
         delete()
         XCTAssertTrue(workout.waitForNonExistence(timeout: 10))
+        XCTAssertEqual(try tables.map(store.count), [0, 0, 0, 0])
+    }
+
+    // MARK: - Nothing left behind
+
+    /// Undoing sets, drops and warm-ups deletes their records, and a save that
+    /// fails keeps them, on screen and in the store, until it can.
+    func test_undoLeavesNoRecordBehind() throws {
+        try start("--ui-test-plan-editor")
+        let warmup = app.cells.containing(.staticText, identifier: "W1").firstMatch.buttons.firstMatch
+        warmup.tap()
+        warmup.tap()
+        XCTAssertEqual(try store.count("ZSETLOG"), 0, "warm-up")
+        for _ in 0..<3 { tapVisible(app.buttons["Log"].firstMatch) }
+        tapVisible(app.buttons["Log Drop"].firstMatch)
+        let undo = app.buttons.matching(identifier: "Undo")
+        undo.element(boundBy: undo.count - 1).tap()
+        XCTAssertEqual(try store.count("ZSETLOG"), 3, "drop")
+        tapVisible(app.buttons["Log Drop"].firstMatch)
+
+        // The third set, with its drop.
+        try store.rejectWrites("DELETE", on: "ZSETLOG")
+        undo.element(boundBy: undo.count - 2).tap()
+        XCTAssertTrue(text("Logged sets not saved").waitForExistence(timeout: 5))
+        shot("undo not saved")
+        XCTAssertEqual(try store.count("ZSETLOG"), 4, "kept until it can be deleted")
+        app.buttons["Retry"].firstMatch.tap()
+        XCTAssertTrue(text("Logged sets not saved").exists)
+        try store.allowWrites()
+        app.buttons["Retry"].firstMatch.tap()
+        XCTAssertTrue(text("Logged sets not saved").waitForNonExistence(timeout: 10))
+        let left = ["Fixture Bench working 0 - 10", "Fixture Bench working 1 - 10"]
+        XCTAssertEqual(try savedSets(), left)
+        XCTAssertEqual(try store.count("ZSETLOG"), 2)
+        XCTAssertEqual(try store.disconnected(), [0, 0, 0])
+
+        // Logged again, elsewhere and back, then finished.
+        tapVisible(app.buttons["Log"].firstMatch)
+        app.buttons["Next"].firstMatch.tap()
+        app.buttons["Back"].firstMatch.tap()
+        choose("Finish Workout")
+        finishAnyway(partial: 0, skipped: 1)
+        XCTAssertTrue(startRow.waitForExistence(timeout: 30))
+        XCTAssertEqual(try savedSets(), left + ["Fixture Bench working 2 - 10"])
+        XCTAssertEqual(try store.count("ZSETLOG"), 3)
+        XCTAssertEqual(try store.disconnected(), [0, 0, 0])
+    }
+
+    /// Switching a logged exercise deletes its entry, sets and plan, and in a
+    /// superset the partner's sets that no longer fit. Other sets stay.
+    func test_switchingLeavesNoRecordBehind() throws {
+        try start("--ui-test-session-layout")
+        logSet()
+        closeRest(within: 5)
+        choose("Jump to Exercise")
+        row("Fixture Row").tap()
+        logSet()
+        closeRest(within: 3)
+        logSet()  // Curl, the partner
+        closeRest(within: 5)
+        XCTAssertEqual(try store.count("ZSETLOG"), 3)
+        choose("Jump to Exercise")
+        row("Fixture Row").tap()
+        chooseExercise("Fixture Squat")
+        choosePlan("Reset plan for this exercise")
+        app.buttons["Switch and Remove Sets"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Switch and Remove Sets"].waitForNonExistence(timeout: 10))
+        XCTAssertEqual(try store.sets(), ["Fixture Bench working 0 - 10"])
+        XCTAssertEqual(try store.disconnected(), [0, 0, 0])
+        XCTAssertEqual(try store.count("ZSETLOG"), 1)
+
+        endButton.tap()
+        app.buttons["Discard Workout"].firstMatch.tap()
+        XCTAssertTrue(startRow.waitForExistence(timeout: 30))
+        let tables = ["ZWORKOUT", "ZWORKOUTITEM", "ZSETLOG", "ZPLANNEDPRESCRIPTIONSNAPSHOT"]
         XCTAssertEqual(try tables.map(store.count), [0, 0, 0, 0])
     }
 

@@ -4190,9 +4190,7 @@ struct ActiveWorkoutView: View {
         // and its sets still waiting to be stored.
         forgetPendingSets(slotID: slotID)
         if let w = workout, let oldItem = itemsByExerciseID[slotID] {
-            if let idx = w.items.firstIndex(where: { $0.id == oldItem.id }) {
-                w.items.remove(at: idx)
-            }
+            SetLogWriter.delete(oldItem, from: w, in: ctx)
         }
         itemsByExerciseID[slotID] = nil
 
@@ -4294,7 +4292,7 @@ struct ActiveWorkoutView: View {
         setIndex: Int
     ) {
         if let wi = itemsByExerciseID[slotID] {
-            wi.setLogs.removeAll { $0.indexInExercise == setIndex }
+            SetLogWriter.delete(from: wi, in: ctx) { $0.indexInExercise == setIndex }
         }
         forgetPendingSets(slotID: slotID, setIndex: setIndex)
         if loggedByExercise[slotID] != nil {
