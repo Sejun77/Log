@@ -564,9 +564,28 @@ Simulator only (iPhone 17 / iOS 26.5, disposable devices). No schema change and 
 - **Seen on screen:** the banners and alerts above, the full editor, Jump and Reorder, Skipped, Add Exercise, the unfinished alert, Save Routine Changes, and History with Skipped and Partially Completed.
 - **Test runs hanging at launch** ("The test runner hung before establishing connection"): a workout left running by an earlier UI test keeps a Live Activity, and the system launches the app in the background for it. Deleting the app from the Simulator first cleared it, after five hangs in a row; the cause is inferred from the system log.
 - **Remaining:**
-  - Saving a logged set still uses `try? save()`: a failure isn't shown, the set stays pending, and Save & Exit or Finish then reports it.
+  - ~~Saving a logged set still uses `try? save()`: a failure isn't shown.~~ Fixed, see the next notes.
   - "Some Changes Not Saved", "Plan Changes Not Saved" and "Couldn’t End Workout" were verified by unit tests only.
   - Not installed on a device. The first install also runs the P1 migration: back up first.
+
+### Set logging save failures (2026-12-26)
+
+- **Before:** logging, undoing and drops saved with `try? save()`. After a failure the set stayed pending in the context, with the usual green check, and what was typed for it had already been deleted from the draft store. Save & Exit or Finish was the first to say anything.
+- **Retrying such a save is not safe.** With SQLite really rejecting the insert, SwiftData kept a copy of the pending rows for every failed attempt, and the save that worked wrote them all: 11 sets and 6 items instead of 2 and 1, the extra ones attached to nothing. Failures injected in tests never showed this.
+- **Now** (`SetLogWriter.swift`): every logged or undone set, drop and warm-up goes through one find-or-add writer, in one `ModelContextSave.atomically` save.
+  - **On failure** the change is taken back in memory, then rolled back, then one row is fetched. All three are needed: rolling back first leaves discarded objects in `workout.items`, which trap when read, and without a fetch the rejected rows survive into the next save. Nothing is looked up while the change is being made, for the same reason.
+  - **The values wait** in `PendingSets` (`SessionPlanSaveState`, mirrored in `ActiveWorkoutGuard`), oldest first, one per row, with the time they were logged.
+  - **They are written again** by Retry, by the next set, when the app goes to the background, and before Save & Exit and Finish. Finding or adding the row makes a duplicate impossible.
+- **What the user sees:** "Not saved" in place of the check, the existing banner ("Logged sets not saved") with Retry, and the rejected haptic. The rest runs as always, but its full screen doesn't open over the message.
+- **Leaving:** Save & Exit and Finish are refused while a set waits, with the existing alerts. So is Start New in the Routine Editor. Discard is allowed. Switching the exercise forgets its waiting sets, as it deletes its stored ones.
+- **If the app is closed first:** the set is unlogged again, as the banner says, but its reps, weight or duration are still filled in. Keeping the set itself would need a second store beside SwiftData; not done.
+- **Also fixed:** a set whose exercise no longer exists, and so can't be recorded, was shown as logged.
+- **Tests:** full `LogTests` (3,071 tests, 1 opt-in skip): 0 failures in Debug and with `-O`; all 31 UI tests pass; Debug and Release Simulator builds succeed. `SetSaveFailureTests` (new, 14), on a store on disk with SQLite rejecting the write and every row counted. `WorkoutIntegrationTests`: 3 new UI tests with the same kind of failure.
+- **Latency:** still one save for a set that works. Main thread blocked per logged set, optimized Simulator builds, 22 samples each, alternating: median 302 ms at `068460d`, 291 ms now, same range. Unchanged within noise; this says nothing about the phone.
+- **Remaining:**
+  - Not kept when the app is closed before a retry: drop reps, and typed values of a switched exercise.
+  - Undoing a stored set still leaves its `SetLog` row in the store, attached to nothing, as it always has. That may be where the 207 disconnected sets found in P1 come from. Not changed, and no existing row touched.
+  - Other `try? save()` calls that insert (switching an exercise, routine editing) could still leave stray rows after a real failure.
 
 ## 8. Agent handoff rules
 
