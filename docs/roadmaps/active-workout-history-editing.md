@@ -1,6 +1,6 @@
 # Log — Active Workout and History Editing Roadmap
 
-**Status:** P0 and P0.1 merged into `main` (merge `57e171f`), P1 merged (merge `c14d786`), 2026-12-24; P2 and P2.1 merged (merge `68a3cb0`), 2026-12-24. P3 merged (merge `57124e9`), 2026-12-24. **Milestone 1 complete.** P4 merged (merge `e442c36`), 2026-12-25. P5 merged (merge `bafe468`), 2026-12-25. P6 merged (merge `5800841`), 2026-12-25. P7 merged (merge `32e2189`), 2026-12-26. P8 merged (merge `dc1e067`), 2026-12-26. **Milestone 2 implementation complete**; its integration verification has not started, and nothing from Milestones 1 or 2 is installed on a device. Milestone 3 not started.  
+**Status:** P0 and P0.1 merged into `main` (merge `57e171f`), P1 merged (merge `c14d786`), 2026-12-24; P2 and P2.1 merged (merge `68a3cb0`), 2026-12-24. P3 merged (merge `57124e9`), 2026-12-24. **Milestone 1 complete.** P4 merged (merge `e442c36`), 2026-12-25. P5 merged (merge `bafe468`), 2026-12-25. P6 merged (merge `5800841`), 2026-12-25. P7 merged (merge `32e2189`), 2026-12-26. P8 merged (merge `dc1e067`), 2026-12-26. **Milestone 2 implementation complete**, integration verified in the Simulator 2026-12-26 on `feature/m2-integration-verification` (two bugs fixed, not merged). Nothing from Milestones 1 or 2 is installed on a device. Milestone 3 not started.  
 **Last consolidated:** 2026-12-24  
 **Source:** User-approved product decisions and Claude's read-only architecture audit.  
 **Purpose:** Durable source of truth for implementation, independent of chat context.
@@ -102,7 +102,7 @@ Checklist values indicate completion only when implementation and appropriate ve
 - [x] **P2 — Full session plan persistence:** Full payload in session JSON (backward-compatible) survives cold resume; reconcile quick editor and complete plan.
 - [x] **P3 — Finish → History correctness:** Write final session prescription, group order, set sequence and exercise completion state; create zero-set skipped/untouched items at Finish; handle every finish path, and preserve legacy analytics/prefill semantics.
 
-### Milestone 2 — Active Workout flexibility (implementation complete, 2026-12-26; integration verification not started)
+### Milestone 2 — Active Workout flexibility (implementation complete, integration verified in the Simulator, 2026-12-26)
 
 - [x] **P4 — Full in-session prescription editor:** Reuse complete scratch editor; Keep/Reset behavior; set count validation; routine remains unchanged.
 - [x] **P5 — Session jump/reorder/skip:** Supersets indivisible; identity-based selection; rest timer unaffected by navigation; cold resume preserves layout; Finish accessible from any position.
@@ -127,7 +127,7 @@ Checklist values indicate completion only when implementation and appropriate ve
 - Optional decorative badges/UI refinements; the underlying completed/partial/skipped **status must be available**.
 - Optional reconciliation of legacy analytics behavior for workouts without `completedAt` (must not silently alter existing meaning).
 - Preserving sets for *active-workout* substitution (not required by current History substitution decision).
-- **Follow-up, not started: resuming after a relaunch.** The workout often doesn't open by itself, and once tapping Resume workout did nothing either. Seen in the Simulator, also on `main` before P6; cause not established. Evidence in the P6 slice 2 notes. Investigate separately before changing anything.
+- **Resuming after a relaunch:** the workout not opening by itself is fixed. The one lost tap on Resume workout didn't recur and stays open. See the Milestone 2 integration notes.
 
 ## 5. Phase dependencies
 
@@ -538,6 +538,35 @@ Checklist values indicate completion only when implementation and appropriate ve
   - A generic switch (Keep / Reset) to an exercise that is already a prepared alternative still replaces or removes that alternative when saved, as before P8.
   - Test runs still sometimes hang at launch and pass when started again.
   - Not installed on a device.
+
+### Milestone 2 integration notes (2026-12-26)
+
+Simulator only (iPhone 17 / iOS 26.5, disposable devices). No schema change and no failure-injection code in the app.
+
+- **Evidence:**
+  - `WorkoutIntegrationTests` (new, 7 UI tests): the running app, checked against its store file.
+  - `MilestoneTwoIntegrationTests` (new, 2 unit tests): one workout through every stage, with two relaunches and a failed Finish.
+  - Full `LogTests`: 3,057 tests, 1 opt-in skip, 0 failures in Debug and with `-O`, run one after the other. All 28 UI tests pass. Debug and Release Simulator builds succeed.
+- **Fixed: a switched exercise looked unlogged after a relaunch.**
+  - `rehydrateFromWorkoutIfPresent` skipped every switched slot, as if its sets were the replaced exercise's. A switch already replaces the slot's `WorkoutItem`, so they are the new one's.
+  - Nothing was lost from the store. But the screen showed 0 sets, and what relies on that count (the warning before a switch deletes logged sets, the edit limits, superset rounds) didn't know about them.
+  - It predates Milestone 1. Unlogged typed values of a switched exercise are still not restored, because the replaced exercise's may be in the draft store.
+- **Fixed: the workout didn't open by itself after a relaunch.**
+  - `RootTabView` sets the resume trigger before `RoutinesView` first appears, and `onChange` doesn't report a change from before that. Logged on every launch: 0 of 11 opened at normal timing, 13 of 13 with the check delayed by 20 ms or more.
+  - `onChange(initial: true)`: 12 of 12. Opening by itself was the intent since `f766dbe`.
+- **Still open: a tap on Resume workout that did nothing** (seen once in P6). 11 further taps after a relaunch all worked, including the earliest XCUITest can make. A tap was lost once, on Start, when a system notification banner slid in on a new Simulator; the app never received it. That may explain the first case, but isn't proof. With the fix the row is rarely needed.
+- **Saves that fail, for real:** the UI tests add a trigger to the Simulator's store file, so SQLite rejects the write.
+  - Plan and layout: the banner names what is unsaved, Retry while failing changes nothing, Save & Exit is refused, a later Retry saves, and it is there after a relaunch.
+  - Finish with routine changes, failed twice: nothing changed in the workout, History or the routine; the third try saved everything once.
+  - Removing an added exercise, Discard and deleting from History: each says so and keeps every record.
+  - The first version of the trigger raised a constraint error, on which Core Data itself traps. That is particular to the trigger, not to a full disk or an I/O error.
+- **Set logging:** a set writes the set and never the session's plans or layout (`test_loggingASetDoesNotRewriteTheSession`). Main thread blocked per logged set, optimized Simulator builds, 22 samples each: median 291 ms at `84bb75a`, 299 ms now, with overlapping ranges. This says nothing about the phone.
+- **Seen on screen:** the banners and alerts above, the full editor, Jump and Reorder, Skipped, Add Exercise, the unfinished alert, Save Routine Changes, and History with Skipped and Partially Completed.
+- **Test runs hanging at launch** ("The test runner hung before establishing connection"): a workout left running by an earlier UI test keeps a Live Activity, and the system launches the app in the background for it. Deleting the app from the Simulator first cleared it, after five hangs in a row; the cause is inferred from the system log.
+- **Remaining:**
+  - Saving a logged set still uses `try? save()`: a failure isn't shown, the set stays pending, and Save & Exit or Finish then reports it.
+  - "Some Changes Not Saved", "Plan Changes Not Saved" and "Couldn’t End Workout" were verified by unit tests only.
+  - Not installed on a device. The first install also runs the P1 migration: back up first.
 
 ## 8. Agent handoff rules
 
