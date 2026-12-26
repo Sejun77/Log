@@ -1,6 +1,6 @@
 # Log — Active Workout and History Editing Roadmap
 
-**Status:** P0 and P0.1 merged into `main` (merge `57e171f`), P1 merged (merge `c14d786`), 2026-12-24; P2 and P2.1 merged (merge `68a3cb0`), 2026-12-24. P3 merged (merge `57124e9`), 2026-12-24. **Milestone 1 complete.** P4 merged (merge `e442c36`), 2026-12-25. P5 merged (merge `bafe468`), 2026-12-25. P6 merged (merge `5800841`), 2026-12-25. P7 merged (merge `32e2189`), 2026-12-26. Milestone 2 in progress; P8 done on its branch (both slices), not merged.  
+**Status:** P0 and P0.1 merged into `main` (merge `57e171f`), P1 merged (merge `c14d786`), 2026-12-24; P2 and P2.1 merged (merge `68a3cb0`), 2026-12-24. P3 merged (merge `57124e9`), 2026-12-24. **Milestone 1 complete.** P4 merged (merge `e442c36`), 2026-12-25. P5 merged (merge `bafe468`), 2026-12-25. P6 merged (merge `5800841`), 2026-12-25. P7 merged (merge `32e2189`), 2026-12-26. P8 merged (merge `dc1e067`), 2026-12-26. **Milestone 2 implementation complete**; its integration verification has not started, and nothing from Milestones 1 or 2 is installed on a device. Milestone 3 not started.  
 **Last consolidated:** 2026-12-24  
 **Source:** User-approved product decisions and Claude's read-only architecture audit.  
 **Purpose:** Durable source of truth for implementation, independent of chat context.
@@ -102,7 +102,7 @@ Checklist values indicate completion only when implementation and appropriate ve
 - [x] **P2 — Full session plan persistence:** Full payload in session JSON (backward-compatible) survives cold resume; reconcile quick editor and complete plan.
 - [x] **P3 — Finish → History correctness:** Write final session prescription, group order, set sequence and exercise completion state; create zero-set skipped/untouched items at Finish; handle every finish path, and preserve legacy analytics/prefill semantics.
 
-### Milestone 2 — Active Workout flexibility
+### Milestone 2 — Active Workout flexibility (implementation complete, 2026-12-26; integration verification not started)
 
 - [x] **P4 — Full in-session prescription editor:** Reuse complete scratch editor; Keep/Reset behavior; set count validation; routine remains unchanged.
 - [x] **P5 — Session jump/reorder/skip:** Supersets indivisible; identity-based selection; rest timer unaffected by navigation; cold resume preserves layout; Finish accessible from any position.
@@ -166,7 +166,7 @@ Checklist values indicate completion only when implementation and appropriate ve
 | P5 | Merged | slice 1 `a3a5c3d`, slice 2 `19dff5d`; merge `bafe468` (pushed) | 2026-12-25: `SessionLayoutTests` 31 (new). Full `LogTests` (2,974 tests, 1 opt-in skip): 0 failures in Debug and with `-O`, run one after the other. UI tests on disposable Simulators: `SessionLayoutUITests` 4 (new) and `PlanEditorTests` 5 pass. Debug and Release Simulator builds succeed. | See P5 slice 1 and slice 2 notes below |
 | P6 | Merged | slice 1 `bb5221e`, slice 2 `f3ea7f5`; merge `5800841` (pushed) | 2026-12-25: `SessionAddedExerciseTests` 24 (new). Full `LogTests` (2,998 tests, 1 opt-in skip): 0 failures in Debug and with `-O`, run one after the other. UI tests on disposable Simulators: `SessionLayoutUITests` 6 (2 new) and `PlanEditorTests` 5 pass. Debug and Release Simulator builds succeed. | See P6 slice 1 and slice 2 notes below |
 | P7 | Merged | `7a364d8`; merge `32e2189` (pushed) | 2026-12-26: `UnfinishedWorkoutTests` 16 (new). Full `LogTests` (3,014 tests, 1 opt-in skip): 0 failures in Debug and with `-O`, run one after the other. UI tests on disposable Simulators: `SessionLayoutUITests` 9 (3 new) and `PlanEditorTests` 5 pass. Debug and Release Simulator builds succeed. | See P7 notes below |
-| P8 | Done, not merged | slice 1 `050226f`, slice 2 on `feature/p8-save-routine-changes` | 2026-12-26: `FinishRoutineUpdateTests` 26, `RoutinePlanMergeTests` 13 (new). Full `LogTests` (3,055 tests, 1 opt-in skip): 0 failures in Debug and with `-O`, run one after the other. UI tests on disposable Simulators: `SessionLayoutUITests` 11 (2 new in P8) and `PlanEditorTests` 5 pass. Debug and Release Simulator builds succeed. | See P8 slice 1 and slice 2 notes below |
+| P8 | Merged | slice 1 `050226f`, slice 2 `50052c6`; merge `dc1e067` (pushed) | 2026-12-26: `FinishRoutineUpdateTests` 26, `RoutinePlanMergeTests` 13 (new). Full `LogTests` (3,055 tests, 1 opt-in skip): 0 failures in Debug and with `-O`, run one after the other. UI tests on disposable Simulators: `SessionLayoutUITests` 11 (2 new in P8) and `PlanEditorTests` 5 pass. Debug and Release Simulator builds succeed. | See P8 slice 1 and slice 2 notes below |
 | P9 | Not started | — | — | |
 | P10 | Not started | — | — | |
 | P11a | Not started | — | — | |
@@ -520,6 +520,7 @@ Checklist values indicate completion only when implementation and appropriate ve
 
 ### P8 slice 2 notes: the sheet and its safeguards (2026-12-26)
 
+- **Merge:** both slices merged into `main` with `--no-ff` as `dc1e067` (base `963b485`) and pushed 2026-12-26. The merged tree is identical to the tested `50052c6`, so tests were not re-run.
 - **Sheet** (`RoutineChangesSheet.swift`): substitutions and plan changes start checked, Exercise Order and added exercises unchecked. No row changes another. It now also opens when only the order changed or exercises were added. Finish This Workout Only saves nothing, whatever is checked.
   - **Plan rows** expand to the changed sections, with the unchanged ones named in one line. The parent box shows all, some or none; tapping it when some are checked checks all.
   - **Linked sections:** techniques that need the new set count bring Sets and Targets with them, and unchecking that takes them out again. The row says so. What is shown as checked is what is saved.
