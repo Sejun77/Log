@@ -491,4 +491,260 @@ final class FinishRoutineUpdateTests: ActiveSessionTestCase {
             XCTAssertNotNil(try persisted(Workout.self).first?.completedAt)
         }
     }
+
+    // MARK: - The sheet (slice 2)
+
+    private func sheet(_ s: Session) -> RoutineChangesPresentation {
+        RoutineChangesPresentation(
+            plan: s.plan, sessionPlans: s.sessions, originalName: { _ in "Original" }, in: context)
+    }
+
+    private func names(_ lines: [RoutineChangesPresentation.Line]) -> [String] { lines.map(\.name) }
+
+    private func library(_ name: String) throws -> Exercise {
+        try XCTUnwrap(try context.fetch(FetchDescriptor<Exercise>()).first { $0.name == name })
+    }
+
+    private func switchTo(_ new: String, _ slot: String, in s: inout Session) throws {
+        let exercise = Exercise(name: new)
+        context.insert(exercise)
+        try context.save()
+        let (b, e) = try XCTUnwrap(findSlotIndex(in: s.plan, routineSlotID: s.id(slot)))
+        s.plan.blocks[b].exercises[e].currentExerciseID = exercise.id
+        s.plan.blocks[b].exercises[e].name = new
+    }
+
+    func testAnUntouchedSessionOffersNothing() throws {
+        XCTAssertTrue(sheet(try start()).isEmpty)
+    }
+
+    func testDefaultsAndIndependentCategories() throws {
+        var (s, _, added) = try busySession()
+        try switchTo("Leg Press", "Plank", in: &s)
+        let sheet = sheet(s)
+        XCTAssertEqual(sheet.rows.map(\.title), ["Bench plan changes", "Original → Leg Press"])
+        XCTAssertEqual(sheet.order, .init())
+        XCTAssertEqual(sheet.added, [.init(id: added, name: "Fly")])
+
+        let fresh = RoutineChangeSelection(sheet)
+        XCTAssertEqual(
+            fresh.selection, .init(changes: Set(sheet.rows.map(\.id))),
+            "substitutions and plans on, order and additions off")
+
+        var one = fresh
+        one.toggleOrder()
+        XCTAssertEqual(one.selection, .init(changes: fresh.selected, exerciseOrder: true))
+        one = fresh
+        one.toggleAdded(added)
+        XCTAssertEqual(one.selection, .init(changes: fresh.selected, addedSlotIDs: [added]))
+        for row in sheet.rows {
+            one = fresh
+            one.toggle(row.id)
+            XCTAssertEqual(one.selection, .init(changes: fresh.selected.subtracting([row.id])))
+        }
+
+        // Only order and additions chosen is something to save.
+        one = fresh
+        sheet.rows.forEach { one.toggle($0.id) }
+        XCTAssertNil(one.saveRequest)
+        one.toggleOrder()
+        XCTAssertEqual(one.saveRequest, .saveSelected(.init(exerciseOrder: true)))
+    }
+
+    /// The preview is what gets written, whichever boxes are checked.
+    func testThePreviewIsWhatIsSaved() throws {
+        for mask in 0..<8 {
+            tearDown()
+            setUp()
+            var (s, _, fly) = try busySession()
+            let second = try add("Fly", to: &s, at: 0, sets: 2)
+            try switchTo("Leg Press", "Plank", in: &s)
+            let sheet = sheet(s)
+            XCTAssertEqual(sheet.added.map(\.name), ["Fly", "Fly"])
+            var selection = RoutineChangeSelection(sheet)
+            if mask & 1 != 0 { selection.toggleOrder() }
+            if mask & 2 != 0 { selection.toggleAdded(fly) }
+            if mask & 4 != 0 { selection.toggleAdded(second) }
+            let preview = names(sheet.lines(
+                reorders: selection.savesOrder, adding: selection.addedSlotIDs,
+                renaming: selection.renaming))
+            try finish(s, saving: try XCTUnwrap(selection.saveRequest).selection)
+            XCTAssertEqual(try structure(s).map { $0.joined(separator: " + ") }, preview, "\(mask)")
+            XCTAssertEqual(try recorded(s).flatMap(\.items).count, 7, "History has them all")
+        }
+    }
+
+    /// First in the session is first in the routine, even when the session's own
+    /// order isn't saved.
+    func testAnExerciseAddedFirstGoesFirst() throws {
+        var s = try start()
+        s.plan.moveUnit(containing: s.id("Squat"), to: 0)
+        let fly = try add("Fly", to: &s, at: 0)
+        try finish(s, saving: .init(addedSlotIDs: [fly]))
+        XCTAssertEqual(try structure(s), [["Fly"], ["Bench"], ["Row", "Curl"], ["Squat"], ["Plank"]])
+    }
+
+    /// Ordinary exercises move one by one, between and around supersets, to any
+    /// position the session gives them.
+    func testEveryOrderOfTheSessionIsSavedExactly() throws {
+        for (from, to) in [("Bench", 3), ("Plank", 0), ("Squat", 1), ("Curl", 3), ("Bench", 2)] {
+            tearDown()
+            setUp()
+            var s = try start()
+            s.plan.moveUnit(containing: s.id(from), to: to)
+            s.plan.moveUnit(containing: s.id("Squat"), to: 0)
+            try finish(s, saving: .init(exerciseOrder: true))
+            XCTAssertEqual(
+                try structure(s), s.plan.blocks.map { $0.exercises.map(\.name) }, "\(from) to \(to)")
+        }
+    }
+
+    // MARK: Changes that no longer apply
+
+    func testWhatCannotBeSavedIsShownAndNamed() throws {
+        var s = try start()
+        try edit(&s, "Bench") { $0.sets = 5 }
+        try edit(&s, "Squat") { $0.sets = 6 }
+        let fly = try add("Fly", to: &s)
+        let dip = try add("Dip", to: &s)
+        let all = RoutineChangeSelection(sheet(s))
+        var chosen = all.selection
+        chosen.addedSlotIDs = [fly, dip]
+
+        // Bench's slot now holds another exercise; Dip left the library.
+        try routineSlot(s, s.id("Bench"), in: context).exercise = try library("Plank")
+        context.delete(try library("Dip"))
+        try context.save()
+        let bench = try plan(s, "Bench")
+
+        let sheet = sheet(s)
+        XCTAssertEqual(sheet.rows.map(\.isAvailable), [false, true])
+        XCTAssertEqual(sheet.added.map(\.isAvailable), [true, false])
+        var selection = RoutineChangeSelection(sheet)
+        XCTAssertEqual(selection.selected, [sheet.rows[1].id], "can't start checked")
+        selection.toggle(sheet.rows[0].id)
+        selection.toggleAdded(dip)
+        XCTAssertEqual(selection.selection, .init(changes: [sheet.rows[1].id]), "or be checked")
+
+        // Chosen before the routine changed: the rest is saved, these are named.
+        let prepared = try Update.prepare(
+            requests(s), structure: SessionStructure(plan: s.plan, sessionPlans: s.sessions),
+            selection: chosen, in: context)
+        XCTAssertFalse(prepared.isEmpty)
+        XCTAssertEqual(sheet.titles(of: prepared.skipped), ["Bench plan changes", "Dip"])
+        try finish(s, saving: chosen)
+        XCTAssertEqual(try plan(s, "Bench"), bench, "never written to another exercise")
+        XCTAssertEqual(try plan(s, "Squat").sets, 6)
+        XCTAssertNoThrow(try routineSlot(s, fly))
+    }
+
+    func testADeletedRoutineLeavesEverythingUnavailable() throws {
+        let (s, chosen, _) = try busySession()
+        context.delete(s.routine)
+        try context.save()
+        let sheet = sheet(s)
+        XCTAssertEqual(sheet.rows.map(\.isAvailable), [false])
+        XCTAssertEqual(sheet.order?.isAvailable, false)
+        XCTAssertEqual(sheet.added.map(\.isAvailable), [false])
+        XCTAssertNil(RoutineChangeSelection(sheet).saveRequest)
+        let prepared = try Update.prepare(
+            requests(s), structure: SessionStructure(plan: s.plan, sessionPlans: s.sessions),
+            selection: chosen, in: context)
+        XCTAssertTrue(prepared.isEmpty)
+        XCTAssertEqual(prepared.skipped, chosen)
+    }
+
+    // MARK: Conflicts
+
+    func testOnlyTheSameValueChangedInBothPlacesIsAConflict() throws {
+        var s = try start()
+        try edit(&s, "Bench", fullEdit)
+        func conflicts() -> Set<RoutinePlanSection>? { sheet(s).rows.first?.plan?.conflicts }
+        XCTAssertEqual(conflicts(), [])
+
+        let p = try XCTUnwrap(try routineSlot(s, s.id("Bench"), in: context).prescription)
+        p.repMin = 6
+        p.restSecondsAfterExercise = 77
+        XCTAssertEqual(conflicts(), [], "the session changed other values of those sections")
+        p.repMax = 12
+        XCTAssertEqual(conflicts(), [], "the same change")
+        p.repMax = 15
+        p.restSecondsBetweenSets = 60
+        p.tempo = "1-0-1-0"
+        try context.save()
+        XCTAssertEqual(conflicts(), [.setsAndTargets, .rest, .tempo])
+
+        // Leaving the conflicting parts out keeps the routine's values.
+        let row = try XCTUnwrap(sheet(s).rows.first)
+        var selection = RoutineChangeSelection(rows: [row])
+        for section in [RoutinePlanSection.setsAndTargets, .rest, .tempo] {
+            selection.toggle(section, of: row)
+        }
+        XCTAssertEqual(selection.state(of: row), .mixed)
+        try finish(s, saving: selection.selection)
+        let saved = try plan(s, "Bench")
+        XCTAssertEqual([saved.repMax, saved.restSecondsBetweenSets], [15, 60])
+        XCTAssertEqual(saved.tempo, "1-0-1-0")
+        XCTAssertEqual(saved.warmupSteps.count, 1)
+        XCTAssertEqual(try recorded(s).flatMap(\.items).first?.plannedPrescriptionSnapshot?.sets, 4)
+    }
+
+    func testAReorderInBothPlacesIsAConflict() throws {
+        var s = try start()
+        s.plan.moveUnit(containing: s.id("Plank"), to: 0)
+        XCTAssertEqual(sheet(s).order?.isConflicting, false)
+        let blocks = try storedRoutine(s, in: context).blocks.sorted { $0.order < $1.order }
+        (blocks[0].order, blocks[1].order) = (1, 0)
+        try context.save()
+        XCTAssertEqual(sheet(s).order?.isConflicting, true)
+        // The routine already has the session's order: nothing to offer.
+        for (i, name) in [("Plank"), ("Bench"), ("Row"), ("Squat")].enumerated() {
+            blocks.first { $0.exercises.contains { $0.exercise?.name == name } }?.order = i
+        }
+        try context.save()
+        XCTAssertNil(sheet(s).order)
+    }
+
+    // MARK: Techniques
+
+    /// Techniques the exercise can't use never reach the session. Saving the
+    /// techniques must not delete them, or call them a conflict.
+    func testTechniquesTheSessionNeverHadAreKept() throws {
+        let dip = Exercise(name: "Dip")
+        dip.equipmentType = "Bodyweight"
+        context.insert(dip)
+        let slot = RoutineExercise(exercise: dip, order: 0, setTemplates: [])
+        context.insert(slot)
+        var stored = AlternativePrescriptionPayload(sets: 3, repMin: 5, repMax: 8)
+        stored.techniques = [
+            TechniquePlanSnapshot(order: 0, type: .dropset, dropPercent: 20, dropCount: 2),
+            TechniquePlanSnapshot(order: 1, type: .restPause, rounds: 2),
+        ]
+        SlotPlanBundle.apply(stored, to: slot, in: context)
+        let block = RoutineBlock(order: 0, exercises: [slot])
+        context.insert(block)
+        let routine = Routine(name: "Dips", blocks: [block])
+        context.insert(routine)
+        try context.save()
+
+        let plan = StartWorkoutFromRoutineView.makePlan(from: routine)
+        let exercise = try XCTUnwrap(plan.blocks.first?.exercises.first)
+        XCTAssertEqual(exercise.techniquePlansSnapshot.map(\.type), [.restPause])
+        var session = SlotPlanBundle.sessionBaseline(of: exercise)
+        var edited = SessionPrescription.effective(session: session, exercise: exercise)
+        edited.techniques[0].rounds = 4
+        try SessionPrescription.commitEdit(edited, to: &session, exercise: exercise, logged: .init())
+
+        let requests = routineTemplateRequests(
+            exercises: [exercise], sessionPlans: [exercise.routineSlotID: session])
+        let review = try XCTUnwrap(try Update.review(requests, in: context).first?.value)
+        XCTAssertEqual(review.conflicts, [])
+        try Update.apply(
+            requests, selected: Set(Update.pendingChanges(for: requests)), in: context)
+        let saved = SlotPlanBundle.capture(from: slot).techniques
+        XCTAssertEqual(saved.map(\.type), [.restPause, .dropset])
+        XCTAssertEqual(saved.map(\.rounds), [4, nil])
+        XCTAssertEqual(saved.map(\.dropCount), [nil, 2])
+        XCTAssertEqual(saved.map(\.order), [1, 2])
+    }
 }

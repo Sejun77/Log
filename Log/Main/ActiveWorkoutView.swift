@@ -3327,25 +3327,27 @@ struct ActiveWorkoutView: View {
             WorkoutFinalizer.unfinished(
                 in: $0, plan: plan, sessionPlans: sessionPlans, ctx: ctx)
         } ?? .init()
-        let rows = routineChangeRows(
-            requests: routineTemplateRequests(
-                exercises: plan.blocks.flatMap(\.exercises),
-                sessionPlans: sessionPlans),
-            exercises: plan.blocks.flatMap(\.exercises),
-            originalName: { fetchExercise(by: $0)?.name })
+        let changes = routineChanges()
         switch nextFinishStep(
-            hasUnfinished: !unfinished.isEmpty, hasRoutineChanges: !rows.isEmpty,
+            hasUnfinished: !unfinished.isEmpty, hasRoutineChanges: !changes.isEmpty,
             finishAnyway: finishAnyway)
         {
         case .confirmUnfinished:
             unfinishedExercises = unfinished
         case .chooseRoutineChanges:
-            routineChangesSheet = RoutineChangesPresentation(rows: rows)
+            routineChangesSheet = changes
         case .confirm:
             showFinishConfirm = true
         case .finish:
             pendingFinish = .finishOnly
         }
+    }
+
+    /// What the Save Routine Changes sheet offers right now. Reads only.
+    private func routineChanges() -> RoutineChangesPresentation {
+        RoutineChangesPresentation(
+            plan: plan, sessionPlans: sessionPlans,
+            originalName: { fetchExercise(by: $0)?.name }, in: ctx)
     }
 
     // MARK: - Session layout (P5)
@@ -3560,13 +3562,15 @@ struct ActiveWorkoutView: View {
         // successful Finish clears them by design; Save Routine Changes and
         // the record read the in-memory plans, so nothing is lost either way.
         retryUnsavedChanges()
-        let selection = RoutineTemplateUpdate.Selection(changes: request.selectedChanges)
+        let selection = request.selection
 
         // Mark the workout as completed, clear AppState and write the chosen
         // routine changes (P8) in one save.
         let appState = BootstrapRoot.fetchOrCreateAppState(in: ctx)
         let completedAt: Date?
-        let routineChangesSaved: Bool
+        // Chosen changes that no longer apply to the routine, by name.
+        var skipped: [String] = []
+        var savesRoutineChanges = false
         do {
             // P3: the History record (final prescriptions, every exercise
             // with its status and order, set sequence) is written inside
@@ -3581,8 +3585,12 @@ struct ActiveWorkoutView: View {
                         exercises: plan.blocks.flatMap(\.exercises), sessionPlans: sessionPlans),
                     structure: SessionStructure(plan: plan, sessionPlans: sessionPlans),
                     selection: selection, in: ctx)
-            // Empty when the routine has nothing left to write the changes to.
-            routineChangesSaved = routineUpdate?.isEmpty == false
+            if let routineUpdate {
+                savesRoutineChanges = !routineUpdate.isEmpty
+                if !routineUpdate.skipped.isEmpty {
+                    skipped = routineChanges().titles(of: routineUpdate.skipped)
+                }
+            }
             completedAt = try WorkoutLifecycleService.finish(
                 workout: workout, appState: appState, in: ctx,
                 routineUpdate: routineUpdate,
@@ -3606,11 +3614,11 @@ struct ActiveWorkoutView: View {
             HapticPolicy.finishCue(
                 workoutRecorded: completedAt != nil,
                 routineChangesRequested: !selection.isEmpty,
-                routineChangesSaved: routineChangesSaved))
-        // The workout is finished. That the routine no longer had anything to
-        // change is shown first; the exit completes when it is acknowledged.
+                routineChangesSaved: skipped.isEmpty))
+        // The workout is finished. What the routine no longer had a place for
+        // is named first; the exit completes when it is acknowledged.
         if let failure = WorkoutExitFailure.afterFinish(
-            request, routineChangesSaved: routineChangesSaved)
+            request, skipped: skipped, savedAny: savesRoutineChanges)
         {
             exitFailure = failure
             return

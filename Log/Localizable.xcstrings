@@ -3310,6 +3310,222 @@
         }
       }
     },
+    "%@ (new)" : {
+      "comment" : "Save Routine Changes sheet: an exercise in the resulting order that isn't in the routine yet.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ (새 운동)"
+          }
+        }
+      }
+    },
+    "Added Exercises" : {
+      "comment" : "Save Routine Changes sheet: section of exercises added during the workout.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "추가한 운동"
+          }
+        }
+      }
+    },
+    "Also changed in the routine. Saving replaces it." : {
+      "comment" : "Save Routine Changes sheet: a part of the plan changed in both places.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "루틴에서도 변경되었습니다. 저장하면 대체됩니다."
+          }
+        }
+      }
+    },
+    "Also changed in the routine: %@. Saving replaces it." : {
+      "comment" : "Save Routine Changes sheet: the placeholder lists parts of the plan.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "루틴에서도 변경됨: %@. 저장하면 대체됩니다."
+          }
+        }
+      }
+    },
+    "Checked exercises are added to the routine with their plan from this workout." : {
+      "comment" : "Save Routine Changes sheet: footer under Added Exercises.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "선택한 운동이 이번 운동의 계획과 함께 루틴에 추가됩니다."
+          }
+        }
+      }
+    },
+    "Choose parts of %@" : {
+      "comment" : "Save Routine Changes sheet: VoiceOver label of the button that expands a plan row.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@에서 저장할 항목 선택"
+          }
+        }
+      }
+    },
+    "Collapsed" : {
+      "comment" : "Save Routine Changes sheet: VoiceOver state of a plan row.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "접힘"
+          }
+        }
+      }
+    },
+    "Exercise Order" : {
+      "comment" : "Save Routine Changes sheet: option to save this workout's order.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "운동 순서"
+          }
+        }
+      }
+    },
+    "Expanded" : {
+      "comment" : "Save Routine Changes sheet: VoiceOver state of a plan row.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "펼쳐짐"
+          }
+        }
+      }
+    },
+    "Not changed: %@" : {
+      "comment" : "Save Routine Changes sheet: the placeholder lists parts of the plan.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "변경 없음: %@"
+          }
+        }
+      }
+    },
+    "Partly selected" : {
+      "comment" : "Save Routine Changes sheet: VoiceOver state of a row with some parts checked.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "일부 선택됨"
+          }
+        }
+      }
+    },
+    "Saved together with: %@" : {
+      "comment" : "Save Routine Changes sheet: parts of the plan this one can't be saved without.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "함께 저장됨: %@"
+          }
+        }
+      }
+    },
+    "Sets and Targets" : {
+      "comment" : "Save Routine Changes sheet: sets, reps, duration and distance.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "세트 및 목표"
+          }
+        }
+      }
+    },
+    "Some Changes Not Saved" : {
+      "comment" : "Alert title after a finish that saved only some routine changes.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "일부 변경 사항이 저장되지 않음"
+          }
+        }
+      }
+    },
+    "The routine was also reordered. Saving replaces its order." : {
+      "comment" : "Save Routine Changes sheet.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "루틴의 순서도 변경되었습니다. 저장하면 대체됩니다."
+          }
+        }
+      }
+    },
+    "The routine’s exercises in this workout’s order." : {
+      "comment" : "Save Routine Changes sheet: footer under Exercise Order.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "루틴의 운동을 이번 운동의 순서로 정렬합니다."
+          }
+        }
+      }
+    },
+    "Won’t be saved: the routine or the exercise has changed since you started." : {
+      "comment" : "Save Routine Changes sheet: a change that no longer applies.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "저장할 수 없음: 운동을 시작한 후 루틴 또는 운동이 변경되었습니다."
+          }
+        }
+      }
+    },
+    "Your workout was saved to History. These changes no longer fit the routine and weren’t saved to it:\n%@" : {
+      "comment" : "Alert after a finish that saved only some routine changes. The placeholder lists them.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "운동이 기록에 저장되었습니다. 다음 변경 사항은 더 이상 루틴에 적용할 수 없어 저장되지 않았습니다.\n%@"
+          }
+        }
+      }
+    },
     "Finish this workout?" : {
       "comment" : "Title of the finish dialog, which completes the workout and saves it to History. Korean says 완료, matching the Finish button; the End dialog owns 중단.",
       "extractionState" : "manual",

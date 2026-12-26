@@ -31,39 +31,70 @@ enum RoutinePlanSection: CaseIterable, Hashable {
 
 extension SlotPlanBundle {
 
+    private typealias Difference =
+        (AlternativePrescriptionPayload, AlternativePrescriptionPayload) -> Bool
+
+    /// What can differ in a section, one entry per value written on its own.
+    private static func differences(in section: RoutinePlanSection) -> [Difference] {
+        switch section {
+        case .setsAndTargets:
+            return [
+                { $0.sets != $1.sets },
+                { $0.repMin != $1.repMin }, { $0.repMax != $1.repMax },
+                { $0.durationMinSeconds != $1.durationMinSeconds },
+                { $0.durationMaxSeconds != $1.durationMaxSeconds },
+                { $0.usesDuration != $1.usesDuration },
+                { $0.targetDistanceMeters != $1.targetDistanceMeters
+                    || $0.targetDistanceUnitRaw != $1.targetDistanceUnitRaw },
+            ]
+        case .rest:
+            return [
+                { $0.restSecondsBetweenSets != $1.restSecondsBetweenSets },
+                { $0.restSecondsAfterExercise != $1.restSecondsAfterExercise },
+            ]
+        case .effort:
+            return [{
+                SessionPrescription.effortFields(of: $0) != SessionPrescription.effortFields(of: $1)
+            }]
+        case .tempo:
+            return [{
+                SlotAlternatives.trimmedOrNil($0.tempo) != SlotAlternatives.trimmedOrNil($1.tempo)
+            }]
+        case .warmups:
+            return [{ $0.warmupSteps != $1.warmupSteps }]
+        case .techniques:
+            return [{ $0.techniques != $1.techniques }]
+        case .cardioPlan:
+            return [{ $0.cardioSegments != $1.cardioSegments }]
+        case .notes:
+            return [{
+                normalizedOptionalNote($0.slotNotes ?? "") != normalizedOptionalNote($1.slotNotes ?? "")
+            }]
+        }
+    }
+
     static func changedSections(
         from start: AlternativePrescriptionPayload, to final: AlternativePrescriptionPayload
     ) -> Set<RoutinePlanSection> {
         Set(RoutinePlanSection.allCases.filter { section in
-            switch section {
-            case .setsAndTargets:
-                return start.sets != final.sets
-                    || start.repMin != final.repMin || start.repMax != final.repMax
-                    || start.durationMinSeconds != final.durationMinSeconds
-                    || start.durationMaxSeconds != final.durationMaxSeconds
-                    || start.usesDuration != final.usesDuration
-                    || start.targetDistanceMeters != final.targetDistanceMeters
-                    || start.targetDistanceUnitRaw != final.targetDistanceUnitRaw
-            case .rest:
-                return start.restSecondsBetweenSets != final.restSecondsBetweenSets
-                    || start.restSecondsAfterExercise != final.restSecondsAfterExercise
-            case .effort:
-                return SessionPrescription.effortFields(of: start)
-                    != SessionPrescription.effortFields(of: final)
-            case .tempo:
-                return SlotAlternatives.trimmedOrNil(start.tempo)
-                    != SlotAlternatives.trimmedOrNil(final.tempo)
-            case .warmups:
-                return start.warmupSteps != final.warmupSteps
-            case .techniques:
-                return start.techniques != final.techniques
-            case .cardioPlan:
-                return start.cardioSegments != final.cardioSegments
-            case .notes:
-                return normalizedOptionalNote(start.slotNotes ?? "")
-                    != normalizedOptionalNote(final.slotNotes ?? "")
-            }
+            differences(in: section).contains { $0(start, final) }
         })
+    }
+
+    /// The sections where saving would replace something the routine changed
+    /// meanwhile: a value the session changed that is also no longer what the
+    /// routine had at the start (`original`). The same change made in both
+    /// places is not a conflict.
+    static func conflicts(
+        saving final: AlternativePrescriptionPayload,
+        changedFrom start: AlternativePrescriptionPayload,
+        onto base: AlternativePrescriptionPayload,
+        original: AlternativePrescriptionPayload
+    ) -> Set<RoutinePlanSection> {
+        changedSections(from: start, to: final).filter { section in
+            let result = write([section], of: final, changedFrom: start, onto: base)
+            return differences(in: section).contains { $0(result, base) && $0(base, original) }
+        }
     }
 
     /// `base` with the chosen `sections` of what changed from `start` to
@@ -72,14 +103,27 @@ extension SlotPlanBundle {
     /// Sets, reps, duration, distance and rest are independent values and are
     /// written one by one. Effort, warm-ups, techniques and the cardio plan are
     /// only meaningful whole, so each is replaced as a whole.
+    ///
+    /// - Parameter unusable: techniques of `base` the exercise can't use. The
+    ///   session never had them, so replacing the techniques keeps them.
     static func merging(
         _ final: AlternativePrescriptionPayload,
         changedFrom start: AlternativePrescriptionPayload,
         onto base: AlternativePrescriptionPayload,
-        sections: Set<RoutinePlanSection> = Set(RoutinePlanSection.allCases)
+        sections: Set<RoutinePlanSection> = Set(RoutinePlanSection.allCases),
+        keeping unusable: [TechniquePlanSnapshot] = []
     ) -> AlternativePrescriptionPayload {
         let chosen = validSelection(sections, final: final, start: start, base: base)
-        return write(chosen, of: final, changedFrom: start, onto: base)
+        var result = write(chosen, of: final, changedFrom: start, onto: base)
+        if chosen.contains(.techniques) {
+            let next = (result.techniques.map(\.order).max() ?? -1) + 1
+            result.techniques += unusable.enumerated().map { i, technique in
+                var technique = technique
+                technique.order = next + i
+                return technique
+            }
+        }
+        return result
     }
 
     /// The sections actually written when the user picks `sections`: those that

@@ -665,7 +665,8 @@ final class SessionPlanEditingTests: SwiftDataTestHarness {
         s.session.sets = 4
         XCTAssertEqual(try request().changedSections, [.warmups, .effort, .setsAndTargets])
         XCTAssertEqual(
-            try request().merged(onto: strength, sections: Set(RoutinePlanSection.allCases)),
+            try request().merged(
+                onto: strength, sections: Set(RoutinePlanSection.allCases), exercise: nil),
             s.effective, "everything chosen gives the final plan")
     }
 

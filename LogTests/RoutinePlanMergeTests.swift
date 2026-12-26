@@ -219,4 +219,57 @@ final class RoutinePlanMergeTests: XCTestCase {
         let result = SlotPlanBundle.merging(final, changedFrom: start, onto: routine)
         XCTAssertEqual([result.repMin, result.repMax], [9, 10])
     }
+
+    // MARK: - Choosing sections
+
+    private func row(_ final: Plan, from start: Plan) -> RoutinePlanChange {
+        RoutinePlanChange(
+            changed: SlotPlanBundle.changedSections(from: start, to: final),
+            final: final, start: start, base: start)
+    }
+
+    /// A technique on a new set and the set count go in and out together;
+    /// everything else is independent.
+    func testLinkedSectionsToggleTogether() throws {
+        let plan = row(try everythingChanged(), from: start)
+        XCTAssertEqual(plan.companions(of: .techniques), [.setsAndTargets])
+        XCTAssertEqual(plan.companions(of: .setsAndTargets), [])
+        XCTAssertEqual(plan.toggling(.techniques, in: []), [.techniques, .setsAndTargets])
+        XCTAssertEqual(
+            plan.toggling(.setsAndTargets, in: all), all.subtracting([.setsAndTargets, .techniques]))
+        XCTAssertEqual(plan.toggling(.techniques, in: all), all.subtracting([.techniques]))
+        for section in Section.allCases where section != .techniques {
+            XCTAssertEqual(plan.toggling(section, in: []), [section])
+        }
+        // Whatever is tapped, what is shown is what is saved.
+        var chosen: Set<Section> = []
+        for section in Section.allCases + Section.allCases.reversed() + [.techniques, .rest] {
+            chosen = plan.toggling(section, in: chosen)
+            XCTAssertEqual(plan.completed(chosen), chosen, "\(section)")
+        }
+    }
+
+    func testAnUnchangedSectionCannotBeChosen() {
+        var final = start
+        final.sets = 4
+        XCTAssertEqual(row(final, from: start).toggling(.rest, in: []), [])
+    }
+
+    func testEveryNewStringIsTranslated() throws {
+        let path = try XCTUnwrap(Bundle.main.path(forResource: "ko", ofType: "lproj"))
+        let ko = try XCTUnwrap(Bundle(path: path))
+        for key in [
+            "%@ (new)", "Added Exercises", "Also changed in the routine. Saving replaces it.",
+            "Also changed in the routine: %@. Saving replaces it.",
+            "Checked exercises are added to the routine with their plan from this workout.",
+            "Choose parts of %@", "Collapsed", "Exercise Order", "Expanded", "Not changed: %@",
+            "Partly selected", "Saved together with: %@", "Sets and Targets",
+            "Some Changes Not Saved", "The routine was also reordered. Saving replaces its order.",
+            "The routine’s exercises in this workout’s order.",
+            "Won’t be saved: the routine or the exercise has changed since you started.",
+            "Your workout was saved to History. These changes no longer fit the routine and weren’t saved to it:\n%@",
+        ] {
+            XCTAssertNotEqual(ko.localizedString(forKey: key, value: key, table: nil), key, key)
+        }
+    }
 }

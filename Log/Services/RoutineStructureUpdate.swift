@@ -64,112 +64,185 @@ struct SessionStructure {
     }
 }
 
+/// The routine's blocks as plain values, in order, and where the session's
+/// exercises go among them. What the sheet previews is what is written.
+struct RoutineOutline {
+
+    struct Member: Equatable {
+        var slotID: UUID
+        var routineExerciseID: PersistentIdentifier
+        var name: String
+    }
+
+    struct Block: Equatable {
+        var slotID: UUID
+        /// Live slots only.
+        var members: [Member]
+    }
+
+    enum Entry: Equatable {
+        /// An index into `blocks`.
+        case existing(Int)
+        /// A session slot.
+        case added(UUID)
+    }
+
+    var blocks: [Block] = []
+    var units: [SessionStructure.Unit] = []
+
+    /// Each session unit's block, where there still is one.
+    private var blockOfUnit: [Int?] {
+        units.map { unit in
+            guard unit.added == nil else { return nil }
+            return blocks.firstIndex { $0.slotID == unit.blockSlotID }
+                ?? blocks.firstIndex { block in
+                    block.members.contains { unit.slotIDs.contains($0.slotID) }
+                }
+        }
+    }
+
+    /// The routine's order with the session's order, the additions, or both.
+    func arranged(reorders: Bool, adding: Set<UUID>) -> [Entry] {
+        var entries = blocks.indices.map(Entry.existing)
+        let blockOfUnit = blockOfUnit
+        if reorders {
+            // The blocks the session knows trade places among themselves.
+            var known: [Int] = []
+            for case let block? in blockOfUnit where !known.contains(block) { known.append(block) }
+            var next = known.makeIterator()
+            entries = blocks.indices.map { .existing(known.contains($0) ? next.next() ?? $0 : $0) }
+        }
+        var entryOfUnit = blockOfUnit.map { $0.map(Entry.existing) }
+        for (i, unit) in units.enumerated() {
+            guard let added = unit.added, adding.contains(added.slotID) else { continue }
+            // After the nearest exercise it follows in the session, else first.
+            func position(_ entry: Entry?) -> Int? { entry.flatMap(entries.firstIndex(of:)) }
+            let previous = entryOfUnit[..<i].reversed().lazy.compactMap(position).first
+            entries.insert(.added(added.slotID), at: previous.map { $0 + 1 } ?? 0)
+            entryOfUnit[i] = .added(added.slotID)
+        }
+        return entries
+    }
+
+    /// The session's order would change the routine as it is now.
+    var changesOrder: Bool {
+        arranged(reorders: true, adding: []) != arranged(reorders: false, adding: [])
+    }
+
+    /// The routine's blocks were themselves reordered since the workout started.
+    var wasReorderedMeanwhile: Bool {
+        let orders = zip(blockOfUnit, units)
+            .compactMap { block, unit in block.flatMap { b in unit.startOrder.map { (b, $0) } } }
+            .sorted { $0.0 < $1.0 }.map(\.1)
+        return zip(orders, orders.dropFirst()).contains { $0 > $1 }
+    }
+}
+
 extension RoutineTemplateUpdate {
+
+    /// The session's structure held against the routine as it is now.
+    @MainActor
+    struct StructureReview {
+        /// Empty when the routine is gone.
+        var outline = RoutineOutline()
+        /// The added exercises that can be saved, by session slot.
+        fileprivate(set) var additions: [UUID: Exercise] = [:]
+        /// The added exercises that can't: the exercise or the routine is gone.
+        fileprivate(set) var unavailableSlotIDs: Set<UUID> = []
+        fileprivate var hasOrderChange = false
+        fileprivate var routine: Routine?
+        fileprivate var blocks: [RoutineBlock] = []
+
+        var hasRoutine: Bool { routine != nil }
+        var offersOrder: Bool { hasOrderChange && (routine == nil || outline.changesOrder) }
+
+        /// Nil when there is nothing to write.
+        func work(for selection: Selection) -> StructureWork? {
+            let adding = selection.addedSlotIDs.intersection(additions.keys)
+            let reorders = selection.exerciseOrder && hasOrderChange && outline.changesOrder
+            guard let routine, reorders || !adding.isEmpty else { return nil }
+            return StructureWork(
+                routine: routine, blocks: blocks,
+                entries: outline.arranged(reorders: reorders, adding: adding),
+                added: Dictionary(
+                    outline.units.compactMap(\.added).map { ($0.slotID, $0) },
+                    uniquingKeysWith: { first, _ in first }),
+                exercises: additions)
+        }
+    }
+
+    /// Reads only.
+    ///
+    /// An added exercise keeps its session slot ID in the routine. One whose ID
+    /// the routine already has was added before, so it is not offered or added
+    /// again.
+    @MainActor
+    static func reviewStructure(
+        _ structure: SessionStructure, slots: [PersistentIdentifier: RoutineExercise],
+        in ctx: ModelContext
+    ) throws -> StructureReview {
+        var review = StructureReview()
+        review.hasOrderChange = structure.hasOrderChange
+        let routineID = structure.routineID
+        // `Routine.id` is a stored attribute, so this predicate is safe.
+        review.routine = try ctx.fetch(
+            FetchDescriptor<Routine>(predicate: #Predicate { $0.id == routineID })).first
+
+        let existing = Set(slots.values.map(\.slotID))
+        for item in structure.added where !existing.contains(item.slotID) {
+            if review.hasRoutine, let exercise = try exercise(item.exerciseID, in: ctx) {
+                review.additions[item.slotID] = exercise
+            } else {
+                review.unavailableSlotIDs.insert(item.slotID)
+            }
+        }
+        guard let routine = review.routine else { return review }
+        review.blocks = routine.blocks
+            .filter { !$0.isDeleted && $0.modelContext != nil }
+            .sorted { $0.order < $1.order }
+        // A slot deleted with its exercise can linger in `exercises`, and
+        // reading one traps; its identifier is safe.
+        review.outline = RoutineOutline(
+            blocks: review.blocks.map { block in
+                .init(
+                    slotID: block.slotID,
+                    members: block.exercises.compactMap { slots[$0.persistentModelID] }
+                        .sorted { $0.order < $1.order }
+                        .map {
+                            .init(
+                                slotID: $0.slotID, routineExerciseID: $0.persistentModelID,
+                                name: $0.exercise?.name ?? "")
+                        })
+            },
+            units: structure.units)
+        return review
+    }
 
     @MainActor
     struct StructureWork {
         fileprivate let routine: Routine
-        fileprivate let units: [SessionStructure.Unit]
-        fileprivate let reorders: Bool
-        /// By session slot.
-        fileprivate let additions: [UUID: Exercise]
-        /// Slot IDs of each block, live slots only.
-        fileprivate let slotIDsByBlock: [PersistentIdentifier: Set<UUID>]
-    }
+        fileprivate let blocks: [RoutineBlock]
+        fileprivate let entries: [RoutineOutline.Entry]
+        fileprivate let added: [UUID: SessionStructure.Added]
+        fileprivate let exercises: [UUID: Exercise]
 
-    /// Nil when there is nothing to write.
-    ///
-    /// An added exercise keeps its session slot ID in the routine. One whose ID
-    /// the routine already has was added before, so it is never added twice.
-    @MainActor
-    static func structureWork(
-        _ structure: SessionStructure, selection: Selection,
-        slots: [PersistentIdentifier: RoutineExercise], in ctx: ModelContext
-    ) throws -> StructureWork? {
-        let reorders = selection.exerciseOrder && structure.hasOrderChange
-        let existing = Set(slots.values.map(\.slotID))
-        let added = structure.added.filter {
-            selection.addedSlotIDs.contains($0.slotID) && !existing.contains($0.slotID)
-        }
-        let routineID = structure.routineID
-        guard reorders || !added.isEmpty,
-            // `Routine.id` is a stored attribute, so this predicate is safe.
-            let routine = try ctx.fetch(FetchDescriptor<Routine>(
-                predicate: #Predicate { $0.id == routineID })).first
-        else { return nil }
-
-        var additions: [UUID: Exercise] = [:]
-        for item in added {
-            // Nil when it was deleted from the library: nothing to add.
-            additions[item.slotID] = try exercise(item.exerciseID, in: ctx)
-        }
-        guard reorders || !additions.isEmpty else { return nil }
-
-        // A slot deleted with its exercise can linger in `exercises`, and
-        // reading one traps; its identifier is safe.
-        let slotIDsByBlock = Dictionary(
-            routine.blocks.map { block in
-                (block.persistentModelID,
-                 Set(block.exercises.compactMap { slots[$0.persistentModelID]?.slotID }))
-            }, uniquingKeysWith: { first, _ in first })
-        return StructureWork(
-            routine: routine, units: structure.units, reorders: reorders,
-            additions: additions, slotIDsByBlock: slotIDsByBlock)
-    }
-}
-
-extension RoutineTemplateUpdate.StructureWork {
-
-    /// Mutates only; see `Prepared.write`.
-    func write(in ctx: ModelContext) {
-        let before = routine.blocks
-            .filter { !$0.isDeleted && $0.modelContext != nil }
-            .sorted { $0.order < $1.order }
-        var blocks = before
-        /// The routine's block for each session unit, where there still is one.
-        var blockOfUnit = units.map { unit in
-            before.first { $0.slotID == unit.blockSlotID }
-                ?? before.first {
-                    !(slotIDsByBlock[$0.persistentModelID] ?? []).isDisjoint(with: unit.slotIDs)
+        /// Mutates only; see `Prepared.write`.
+        func write(in ctx: ModelContext) {
+            for (position, entry) in entries.enumerated() {
+                switch entry {
+                case .existing(let index):
+                    if blocks[index].order != position { blocks[index].order = position }
+                case .added(let slotID):
+                    guard let item = added[slotID], let exercise = exercises[slotID] else { continue }
+                    let slot = RoutineExercise(exercise: exercise, order: 0, setTemplates: [])
+                    slot.slotID = slotID
+                    ctx.insert(slot)
+                    SlotPlanBundle.apply(item.plan, to: slot, in: ctx)
+                    let block = RoutineBlock(order: position, exercises: [slot])
+                    ctx.insert(block)
+                    routine.blocks.append(block)
                 }
-        }
-
-        if reorders {
-            // The blocks the session knows trade places among themselves.
-            var ordered: [RoutineBlock] = []
-            for case let block? in blockOfUnit where !ordered.contains(where: { $0 === block }) {
-                ordered.append(block)
             }
-            var next = ordered.makeIterator()
-            blocks = blocks.map { block in
-                ordered.contains { $0 === block } ? next.next() ?? block : block
-            }
-        }
-
-        for (i, unit) in units.enumerated() {
-            guard let added = unit.added, let exercise = additions[added.slotID] else { continue }
-            let slot = RoutineExercise(exercise: exercise, order: 0, setTemplates: [])
-            slot.slotID = added.slotID
-            ctx.insert(slot)
-            SlotPlanBundle.apply(added.plan, to: slot, in: ctx)
-            let block = RoutineBlock(order: blocks.count, exercises: [slot])
-            ctx.insert(block)
-            routine.blocks.append(block)
-
-            // After what it follows in the session; first in the session,
-            // before what it precedes.
-            func position(_ block: RoutineBlock?) -> Int? {
-                block.flatMap { b in blocks.firstIndex { $0 === b } }
-            }
-            let previous = blockOfUnit[..<i].reversed().lazy.compactMap(position).first
-            let following = blockOfUnit[(i + 1)...].lazy.compactMap(position).first
-            blocks.insert(block, at: previous.map { $0 + 1 } ?? following ?? blocks.count)
-            blockOfUnit[i] = block
-        }
-
-        guard blocks.map(\.slotID) != before.map(\.slotID) else { return }
-        for (i, block) in blocks.enumerated() where block.order != i {
-            block.order = i
         }
     }
 }

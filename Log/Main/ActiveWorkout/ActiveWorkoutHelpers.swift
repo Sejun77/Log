@@ -557,13 +557,13 @@ enum FinishRequest: Equatable {
     case finishOnly
     /// Save exactly these routine changes, then finish. Never empty — the
     /// sheet disables Save Selected Changes with nothing selected.
-    case saveSelected(Set<RoutineTemplateUpdate.PendingChange>)
+    case saveSelected(RoutineTemplateUpdate.Selection)
 
     /// The routine changes this request writes — empty for `.finishOnly`.
-    var selectedChanges: Set<RoutineTemplateUpdate.PendingChange> {
+    var selection: RoutineTemplateUpdate.Selection {
         switch self {
-        case .finishOnly: return []
-        case .saveSelected(let changes): return changes
+        case .finishOnly: return .init()
+        case .saveSelected(let selection): return selection
         }
     }
 }

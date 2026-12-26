@@ -14,25 +14,35 @@ enum WorkoutExitFailure: Equatable {
     case discard
     case finish
     case routineChangesNotSaved(FinishRequest)
+    /// Some of them were saved. The names are the ones that weren't.
+    case routineChangesSkipped(FinishRequest, [String])
     /// P2.1 — Save & Exit with session plan changes that can't be encoded.
     /// The user chooses: stay, or leave with the last saved plans.
     case sessionPlansNotSaved
 
     /// What follows a successful finish: nil when everything requested was
     /// saved, otherwise the routine-changes alert.
+    ///
+    /// - Parameters:
+    ///   - skipped: the chosen changes that no longer apply to the routine.
+    ///   - savedAny: whether any other was saved.
     static func afterFinish(
-        _ request: FinishRequest, routineChangesSaved: Bool
+        _ request: FinishRequest, skipped: [String], savedAny: Bool
     ) -> WorkoutExitFailure? {
-        guard !request.selectedChanges.isEmpty, !routineChangesSaved
-        else { return nil }
-        return .routineChangesNotSaved(request)
+        guard !skipped.isEmpty else { return nil }
+        return savedAny
+            ? .routineChangesSkipped(request, skipped) : .routineChangesNotSaved(request)
     }
 
     /// The finish exit to complete when the alert is acknowledged, or nil to
     /// stay in the workout.
     var finishOnAcknowledge: FinishRequest? {
-        if case .routineChangesNotSaved(let request) = self { return request }
-        return nil
+        switch self {
+        case .routineChangesNotSaved(let request), .routineChangesSkipped(let request, _):
+            return request
+        case .saveAndExit, .discard, .finish, .sessionPlansNotSaved:
+            return nil
+        }
     }
 
     var title: LocalizedStringKey {
@@ -41,6 +51,7 @@ enum WorkoutExitFailure: Equatable {
         case .discard: return "Couldn’t Discard Workout"
         case .finish: return "Couldn’t Finish Workout"
         case .routineChangesNotSaved: return "Routine Not Updated"
+        case .routineChangesSkipped: return "Some Changes Not Saved"
         case .sessionPlansNotSaved: return "Plan Changes Not Saved"
         }
     }
@@ -53,6 +64,9 @@ enum WorkoutExitFailure: Equatable {
             return "The workout wasn’t deleted. You’re still in the workout, so you can try again."
         case .finish:
             return "The workout wasn’t saved to History. You’re still in the workout with your logged sets, so you can try again."
+        case .routineChangesSkipped(_, let skipped):
+            let list = skipped.joined(separator: "\n")
+            return "Your workout was saved to History. These changes no longer fit the routine and weren’t saved to it:\n\(list)"
         case .routineChangesNotSaved:
             return "Your workout was saved to History, but the routine changes couldn’t be saved. The routine is unchanged."
         case .sessionPlansNotSaved:
@@ -66,7 +80,7 @@ enum WorkoutExitFailure: Equatable {
         case .saveAndExit: return "saveAndExit"
         case .discard: return "discard"
         case .finish: return "finish"
-        case .routineChangesNotSaved: return "routineChanges"
+        case .routineChangesNotSaved, .routineChangesSkipped: return "routineChanges"
         case .sessionPlansNotSaved: return "sessionPlans"
         }
     }

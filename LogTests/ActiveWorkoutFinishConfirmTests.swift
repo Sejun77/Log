@@ -100,7 +100,7 @@ final class ActiveWorkoutFinishConfirmTests: XCTestCase {
     // Cancel (and swiping the sheet away) records nothing.
 
     func test_finishOnly_writesNoRoutineChanges() {
-        XCTAssertEqual(FinishRequest.finishOnly.selectedChanges, [])
+        XCTAssertEqual(FinishRequest.finishOnly.selection, .init())
     }
 
     // MARK: - Single-fire consumption (one confirm tap → one finish)
@@ -132,8 +132,8 @@ final class ActiveWorkoutFinishConfirmTests: XCTestCase {
         // If the view ever survives a finish attempt, a NEW confirmation can
         // record and consume again — the single-fire guard is per-request,
         // not a permanent latch that would strand the user.
-        var slot: FinishRequest? = .saveSelected([])
-        XCTAssertEqual(consumePendingFinish(&slot), .saveSelected([]))
+        var slot: FinishRequest? = .saveSelected(.init())
+        XCTAssertEqual(consumePendingFinish(&slot), .saveSelected(.init()))
 
         slot = .finishOnly  // user confirms again
         XCTAssertEqual(consumePendingFinish(&slot), .finishOnly)

@@ -463,11 +463,23 @@ enum RoutineTemplateUpdate {
         }
 
         /// `base` with the chosen sections of this slot's session changes.
+        /// `exercise` is the one the plan is for.
         func merged(
-            onto base: AlternativePrescriptionPayload, sections: Set<RoutinePlanSection>
+            onto base: AlternativePrescriptionPayload, sections: Set<RoutinePlanSection>,
+            exercise: Exercise?
         ) -> AlternativePrescriptionPayload {
             SlotPlanBundle.merging(
-                finalPlan, changedFrom: switchTimePlan, onto: base, sections: sections)
+                finalPlan, changedFrom: switchTimePlan, onto: base, sections: sections,
+                keeping: base.techniques.filter { !SlotRequest.canUse($0, exercise) })
+        }
+
+        /// Whether a session of `exercise` shows this technique: the filter
+        /// `makePlan` applies when a workout starts.
+        static func canUse(_ technique: TechniquePlanSnapshot, _ exercise: Exercise?) -> Bool {
+            guard let exercise else { return true }
+            return isTechniqueAllowed(
+                technique.type, isBodyweight: isBodyweightEquipment(exercise.equipmentType),
+                usesDuration: exercise.isTimeBased)
         }
     }
 
@@ -555,7 +567,7 @@ enum RoutineTemplateUpdate {
     /// index), else the session's frozen copy. Only a match on **both** id and
     /// exercise counts — anything else is a generic switch, even if B also
     /// appears in the list.
-    private static func preparedBase(
+    fileprivate static func preparedBase(
         exerciseID: UUID,
         appliedAlternativeID: UUID?,
         routineAlternatives: [SlotAlternative],
@@ -693,6 +705,9 @@ enum RoutineTemplateUpdate {
     struct Prepared {
         fileprivate var slots: [SlotWork] = []
         fileprivate var structure: StructureWork?
+        /// What was chosen but has nothing left to be written to. The caller
+        /// tells the user.
+        fileprivate(set) var skipped = Selection()
 
         /// Nothing to write: none of what was chosen exists in the routine any
         /// more, or the routine already has it.
@@ -741,33 +756,97 @@ enum RoutineTemplateUpdate {
                     PendingChange(kind: .planChanges, routineExerciseID: id))
                 ? chosen : nil
 
-            if request.isSwitched {
-                guard replace || sections != nil else { continue }
-                guard
-                    let slot = slots[id],
-                    // Write only against the exercise the session started
-                    // with. The routine is locked during a workout, so this
-                    // holds; if it ever does not, demoting whatever is there
-                    // now would file the wrong exercise under A's plan (and a
-                    // plan-only save could make B its own alternative).
-                    slot.exercise?.id == request.originalExerciseID,
-                    let switched = try exercise(
-                        request.currentExerciseID, in: ctx)
-                else { continue }
-                if replace {
-                    prepared.slots.append(.promote(slot, switched, request, sections))
-                } else if let sections {
-                    prepared.slots.append(.saveSwitchedPlan(slot, switched, request, sections))
-                }
-            } else if let sections, let slot = slots[id] {
+            guard (replace && request.isSwitched) || sections != nil else { continue }
+            guard let (slot, exercise) = try target(of: request, in: slots, ctx: ctx) else {
+                prepared.skipped.changes.formUnion(
+                    selection.changes.filter { $0.routineExerciseID == id })
+                continue
+            }
+            if !request.isSwitched, let sections {
                 prepared.slots.append(.edit(slot, request, sections))
+            } else if replace {
+                prepared.slots.append(.promote(slot, exercise, request, sections))
+            } else if let sections {
+                prepared.slots.append(.saveSwitchedPlan(slot, exercise, request, sections))
             }
         }
         if let structure {
-            prepared.structure = try structureWork(
-                structure, selection: selection, slots: slots, in: ctx)
+            let review = try reviewStructure(structure, slots: slots, in: ctx)
+            prepared.structure = review.work(for: selection)
+            prepared.skipped.addedSlotIDs = selection.addedSlotIDs
+                .intersection(review.unavailableSlotIDs)
+            prepared.skipped.exerciseOrder =
+                selection.exerciseOrder && structure.hasOrderChange && !review.hasRoutine
         }
         return prepared
+    }
+
+    /// The routine's slot a request is written to, and the exercise it ends up
+    /// describing. Nil when it can't be saved any more.
+    ///
+    /// Only a slot that still has the exercise the session started with counts.
+    /// The routine is locked during a workout, so it does; if it ever doesn't,
+    /// the plan would land on another exercise, or a promotion would file the
+    /// wrong exercise under A's plan.
+    @MainActor
+    static func target(
+        of request: SlotRequest, in slots: [PersistentIdentifier: RoutineExercise],
+        ctx: ModelContext
+    ) throws -> (slot: RoutineExercise, exercise: Exercise)? {
+        guard let slot = slots[request.routineExerciseID],
+            slot.exercise?.id == request.originalExerciseID,
+            let exercise = try exercise(request.currentExerciseID, in: ctx)
+        else { return nil }
+        return (slot, exercise)
+    }
+
+    // MARK: Review
+
+    /// What saving one slot's changes means for the routine as it is now.
+    struct SlotReview {
+        /// The plan the changes are written over.
+        var base: AlternativePrescriptionPayload
+        /// Sections where saving replaces a change made in the routine
+        /// meanwhile.
+        var conflicts: Set<RoutinePlanSection>
+    }
+
+    /// For the slots that can still be saved. Reads only.
+    @MainActor
+    static func review(
+        _ requests: [SlotRequest], in ctx: ModelContext
+    ) throws -> [PersistentIdentifier: SlotReview] {
+        let slots = try routineExercisesByID(in: ctx)
+        var result: [PersistentIdentifier: SlotReview] = [:]
+        for request in requests {
+            guard let (slot, exercise) = try target(of: request, in: slots, ctx: ctx) else { continue }
+            var base = request.switchTimePlan
+            var original = request.switchTimePlan
+            if !request.isSwitched {
+                base = SlotPlanBundle.capture(from: slot)
+            } else {
+                let frozen = request.sessionPlan?.alternatives ?? []
+                func prepared(_ list: [SlotAlternative]) -> AlternativePrescriptionPayload? {
+                    preparedBase(
+                        exerciseID: request.currentExerciseID,
+                        appliedAlternativeID: request.sessionPlan?.appliedAlternativeID,
+                        routineAlternatives: list, frozenAlternatives: frozen)?.plan
+                }
+                if let now = prepared(slot.prescription?.slotAlternatives ?? []) {
+                    base = now
+                    original = prepared([]) ?? now
+                    original.techniques.removeAll { !SlotRequest.canUse($0, exercise) }
+                }
+            }
+            var visible = base
+            visible.techniques.removeAll { !SlotRequest.canUse($0, exercise) }
+            result[request.routineExerciseID] = SlotReview(
+                base: base,
+                conflicts: SlotPlanBundle.conflicts(
+                    saving: request.finalPlan, changedFrom: request.switchTimePlan,
+                    onto: visible, original: original))
+        }
+        return result
     }
 
     /// Apply exactly the selected pending changes, then save once.
@@ -855,7 +934,7 @@ extension RoutineTemplateUpdate.Prepared {
                     frozenAlternatives: request.sessionPlan?.alternatives ?? [],
                     switchTimePlan: request.switchTimePlan,
                     planEdits: sections.map { sections in
-                        { request.merged(onto: $0, sections: sections) }
+                        { request.merged(onto: $0, sections: sections, exercise: promoted) }
                     })
 
                 slot.exercise = promoted
@@ -871,7 +950,9 @@ extension RoutineTemplateUpdate.Prepared {
                     routineAlternatives: slot.prescription?.slotAlternatives ?? [],
                     frozenAlternatives: request.sessionPlan?.alternatives ?? [],
                     switchTimePlan: request.switchTimePlan,
-                    planEdits: { request.merged(onto: $0, sections: sections) })
+                    planEdits: {
+                        request.merged(onto: $0, sections: sections, exercise: switched)
+                    })
                 // A's plan is untouched; only the list changes. A slot that
                 // somehow has no prescription gets one to hold the list.
                 if slot.prescription == nil {
@@ -885,7 +966,8 @@ extension RoutineTemplateUpdate.Prepared {
                 // as it is now, is the base, so only what changed is written.
                 let current = SlotPlanBundle.capture(from: slot)
                 SlotPlanBundle.apply(
-                    request.merged(onto: current, sections: sections), to: slot, in: ctx)
+                    request.merged(onto: current, sections: sections, exercise: slot.exercise),
+                    to: slot, in: ctx)
             }
         }
         structure?.write(in: ctx)
