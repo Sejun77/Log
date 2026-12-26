@@ -151,14 +151,10 @@ final class AllWorkoutsFreshnessTests: XCTestCase {
     private var endButton: XCUIElement { app.navigationBars.buttons["End"].firstMatch }
     private var viewAllWorkoutsRow: XCUIElement { app.buttons["View All Workouts"].firstMatch }
 
-    /// A session left active by an earlier test can survive the store wipe, leaving
-    /// Routines offering to resume it instead of to start a workout.
+    /// A session left active by an earlier test can survive the store wipe. It
+    /// opens by itself, perhaps with its rest on top.
     private func discardSessionLeftByPreviousTest() {
         guard !startWorkoutRow.waitForExistence(timeout: 30) else { return }
-        let resume = app.buttons
-            .matching(NSPredicate(format: "label BEGINSWITH 'Resume workout'")).firstMatch
-        guard resume.waitForExistence(timeout: 30) else { return }
-        resume.tap()
         closeRestTimerIfShown()
         XCTAssertTrue(endButton.waitForExistence(timeout: 30))
         endButton.tap()

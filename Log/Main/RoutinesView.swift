@@ -131,7 +131,9 @@ struct RoutinesView: View {
                     ActiveWorkoutView(plan: plan)
                 }
             }
-            .onChange(of: resumeNavigationTrigger) { _, trigger in
+            // `initial`: at launch the trigger is usually set before this screen
+            // first appears, and a change from before then is never reported.
+            .onChange(of: resumeNavigationTrigger, initial: true) { _, trigger in
                 if trigger, activeGuard.activePlan != nil {
                     nav.showActiveWorkout = true
                     resumeNavigationTrigger = false
