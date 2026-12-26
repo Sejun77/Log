@@ -3526,6 +3526,42 @@
         }
       }
     },
+    "Logged sets not saved" : {
+      "comment" : "Banner in an active workout: logging a set couldn't be saved.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기록한 세트 저장 안 됨"
+          }
+        }
+      }
+    },
+    "Logged sets and other changes not saved" : {
+      "comment" : "Banner in an active workout: sets and also plan or exercise list changes couldn't be saved.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기록한 세트 및 기타 변경 사항 저장 안 됨"
+          }
+        }
+      }
+    },
+    "Not saved" : {
+      "comment" : "Next to a logged set whose save failed, instead of the check mark.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "저장 안 됨"
+          }
+        }
+      }
+    },
     "Finish this workout?" : {
       "comment" : "Title of the finish dialog, which completes the workout and saves it to History. Korean says 완료, matching the Finish button; the End dialog owns 중단.",
       "extractionState" : "manual",

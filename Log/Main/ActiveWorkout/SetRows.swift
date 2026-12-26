@@ -1,5 +1,21 @@
 import SwiftUI
 
+/// The mark of a logged set: a check once it is saved, and until then words,
+/// so the two can't be mistaken for each other.
+struct LoggedMark: View {
+    let isUnsaved: Bool
+
+    var body: some View {
+        if isUnsaved {
+            Label("Not saved", systemImage: "exclamationmark.triangle.fill")
+                .font(.dsCaption.weight(.semibold))
+                .foregroundStyle(.orange)
+        } else {
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+        }
+    }
+}
+
 // MARK: - UI for a single set entry
 
 struct SetEntryRow: View {
@@ -9,6 +25,8 @@ struct SetEntryRow: View {
     let index: Int
     let template: PlanSetTemplate
     let isLogged: Bool
+    /// Logged, but the save failed.
+    var isUnsaved = false
     let canLog: Bool
     /// Resolved per-set effort target label (e.g. "RIR 2"); nil = none shown.
     var effortTarget: String?
@@ -24,6 +42,7 @@ struct SetEntryRow: View {
         index: Int,
         template: PlanSetTemplate,
         isLogged: Bool,
+        isUnsaved: Bool = false,
         canLog: Bool,
         effortTarget: String? = nil,
         isBodyweight: Bool = false,
@@ -35,6 +54,7 @@ struct SetEntryRow: View {
         self.index = index
         self.template = template
         self.isLogged = isLogged
+        self.isUnsaved = isUnsaved
         self.canLog = canLog
         self.effortTarget = effortTarget
         self.isBodyweight = isBodyweight
@@ -54,11 +74,7 @@ struct SetEntryRow: View {
                     Text(kindLabel)
                         .font(.dsBody.weight(.semibold))
                 }
-                if isLogged {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(
-                        .green
-                    )
-                }
+                if isLogged { LoggedMark(isUnsaved: isUnsaved) }
                 Spacer()
                 if let effortTarget {
                     Text(effortTarget)
@@ -127,6 +143,8 @@ struct TimeSetEntryRow: View {
     let index: Int
     let template: PlanSetTemplate
     let isLogged: Bool
+    /// Logged, but the save failed.
+    var isUnsaved = false
     let canLog: Bool
     /// Resolved per-set effort target label (e.g. "RIR 2"); nil = none shown.
     var effortTarget: String? = nil
@@ -169,11 +187,7 @@ struct TimeSetEntryRow: View {
                     Text(kindLabel)
                         .font(.dsBody.weight(.semibold))
                 }
-                if isLogged {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(
-                        .green
-                    )
-                }
+                if isLogged { LoggedMark(isUnsaved: isUnsaved) }
                 Spacer()
                 if let effortTarget {
                     Text(effortTarget)

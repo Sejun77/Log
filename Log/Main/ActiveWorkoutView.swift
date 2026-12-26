@@ -1258,6 +1258,7 @@ struct ActiveWorkoutView: View {
                     index: idx + 1,
                     template: template,
                     isLogged: isLogged,
+                    isUnsaved: isUnsaved(slotID: slotID, setIndex: idx),
                     canLog: allowed,
                     effortTarget: effortTarget,
                     // nil for a timed hold, so Plank's row is untouched.
@@ -1293,15 +1294,23 @@ struct ActiveWorkoutView: View {
                             cardio: cardioMetricsForLog(
                                 slotID: slotID, setIndex: idx)
                         )
+                        guard recorded != .notRecorded else {
+                            AppHaptics.play(.actionRejected)
+                            return
+                        }
                         var s = loggedByExercise[slotID, default: []]
                         s.insert(idx)
                         loggedByExercise[slotID] = s
                         syncToGuardCaches()
-                        // SetLog is now the source of truth — discard the draft.
-                        // Phase 5.2-B: new key by slotID, plus a defensive
-                        // legacy clear in case a pre-migration entry survived.
-                        parentDraftStore?.clear(slotID: slotID, setIndex: idx)
-                        parentDraftStore?.clear(slotID: exerciseID, setIndex: idx)
+                        if recorded == .saved {
+                            // SetLog is now the source of truth — discard the draft.
+                            // Phase 5.2-B: new key by slotID, plus a defensive
+                            // legacy clear in case a pre-migration entry survived.
+                            parentDraftStore?.clear(slotID: slotID, setIndex: idx)
+                            parentDraftStore?.clear(slotID: exerciseID, setIndex: idx)
+                        } else {
+                            keepValues([.duration: String(durationSeconds)], slotID: slotID, setIndex: idx)
+                        }
 
                         if let seconds = restSecondsAfterCurrentLog(
                             setIndex: idx,
@@ -1313,13 +1322,16 @@ struct ActiveWorkoutView: View {
                                 seconds: seconds,
                                 slotID: exercise.routineSlotID,
                                 setIndex: idx)
-                            showRestOverlay = true
+                            // The rest runs either way; full screen, it would
+                            // cover the message that the set isn't saved.
+                            showRestOverlay = recorded == .saved
                         } else {
                             rest.stop()
                             clearPersistedRestState()
                         }
                         advanceForSupersetAfterLog(setIndex: idx, in: block)
-                        AppHaptics.play(HapticPolicy.setLogCue(logged: true, didRecord: recorded))
+                        AppHaptics.play(HapticPolicy.setLogCue(
+                            logged: true, didRecord: true, saved: recorded == .saved))
                     },
                     onUndo: {
                         let removed = undoSetLog(slotID: slotID, exerciseID: exerciseID, setIndex: idx)
@@ -1352,6 +1364,7 @@ struct ActiveWorkoutView: View {
                     index: idx + 1,
                     template: template,
                     isLogged: isLogged,
+                    isUnsaved: isUnsaved(slotID: slotID, setIndex: idx),
                     canLog: allowed,
                     effortTarget: effortTarget,
                     isBodyweight: isBodyweightEquipment(
@@ -1367,15 +1380,25 @@ struct ActiveWorkoutView: View {
                             weight: weight,
                             kind: template.kind
                         )
+                        guard recorded != .notRecorded else {
+                            AppHaptics.play(.actionRejected)
+                            return
+                        }
                         var s = loggedByExercise[slotID, default: []]
                         s.insert(idx)
                         loggedByExercise[slotID] = s
                         syncToGuardCaches()
-                        // SetLog is now the source of truth — discard the draft.
-                        // Phase 5.2-B: new key by slotID, plus a defensive
-                        // legacy clear in case a pre-migration entry survived.
-                        parentDraftStore?.clear(slotID: slotID, setIndex: idx)
-                        parentDraftStore?.clear(slotID: exerciseID, setIndex: idx)
+                        if recorded == .saved {
+                            // SetLog is now the source of truth — discard the draft.
+                            // Phase 5.2-B: new key by slotID, plus a defensive
+                            // legacy clear in case a pre-migration entry survived.
+                            parentDraftStore?.clear(slotID: slotID, setIndex: idx)
+                            parentDraftStore?.clear(slotID: exerciseID, setIndex: idx)
+                        } else {
+                            keepValues(
+                                [.reps: String(reps), .weight: weight.map { Units.formatWeight($0) } ?? ""],
+                                slotID: slotID, setIndex: idx)
+                        }
 
                         if let seconds = restSecondsAfterCurrentLog(
                             setIndex: idx,
@@ -1387,13 +1410,16 @@ struct ActiveWorkoutView: View {
                                 seconds: seconds,
                                 slotID: exercise.routineSlotID,
                                 setIndex: idx)
-                            showRestOverlay = true
+                            // The rest runs either way; full screen, it would
+                            // cover the message that the set isn't saved.
+                            showRestOverlay = recorded == .saved
                         } else {
                             rest.stop()
                             clearPersistedRestState()
                         }
                         advanceForSupersetAfterLog(setIndex: idx, in: block)
-                        AppHaptics.play(HapticPolicy.setLogCue(logged: true, didRecord: recorded))
+                        AppHaptics.play(HapticPolicy.setLogCue(
+                            logged: true, didRecord: true, saved: recorded == .saved))
                     },
                     onUndo: {
                         let removed = undoSetLog(slotID: slotID, exerciseID: exerciseID, setIndex: idx)
@@ -1478,6 +1504,10 @@ struct ActiveWorkoutView: View {
                         weight: step.weight,
                         kind: .warmup
                     )
+                    guard recorded != .notRecorded else {
+                        AppHaptics.play(.actionRejected)
+                        return
+                    }
                     var s = loggedByExercise[slotID, default: []]
                     s.insert(logIndex)
                     loggedByExercise[slotID] = s
@@ -1488,14 +1518,19 @@ struct ActiveWorkoutView: View {
                             slotID: exercise.routineSlotID,
                             setIndex: logIndex
                         )
-                        showRestOverlay = true
+                        showRestOverlay = recorded == .saved
                     }
-                    AppHaptics.play(HapticPolicy.setLogCue(logged: true, didRecord: recorded))
+                    AppHaptics.play(HapticPolicy.setLogCue(
+                        logged: true, didRecord: true, saved: recorded == .saved))
                 }
             } label: {
-                Image(systemName: isLogged ? "checkmark.circle.fill" : "circle")
-                    .font(.title3)
-                    .foregroundStyle(isLogged ? Color.green : Color.secondary)
+                if isLogged, isUnsaved(slotID: slotID, setIndex: logIndex) {
+                    LoggedMark(isUnsaved: true)
+                } else {
+                    Image(systemName: isLogged ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(isLogged ? Color.green : Color.secondary)
+                }
             }
             .buttonStyle(.plain)
         }
@@ -1651,9 +1686,12 @@ struct ActiveWorkoutView: View {
     }
 
     /// P2.1 — persists again what the last persist failed to store: the
-    /// layout (P5), the plans, or both. Used by the banner's Retry, by leaving
+    /// sets, the layout (P5), the plans. Used by the banner's Retry, by leaving
     /// the foreground, and before the exits.
     private func retryUnsavedChanges() {
+        if !sessionPlanSave.pendingSets.isEmpty, writeSets(sessionPlanSave.pendingSets) != nil {
+            pendingSetsStored()
+        }
         if sessionPlanSave.isLayoutUnsaved { persistSessionLayout() }
         if sessionPlanSave.failure != nil { persistSessionPlans() }
     }
@@ -2819,7 +2857,7 @@ struct ActiveWorkoutView: View {
                 )
             }
             .onChange(of: rest.isRunning) { _, running in
-                showRestOverlay = running
+                showRestOverlay = running && sessionPlanSave.pendingSets.isEmpty
             }
             .fullScreenCover(isPresented: $showSetOverlay) {
                 // Reuse overlay view; label says "Set"
@@ -2995,6 +3033,8 @@ struct ActiveWorkoutView: View {
                 // P5: skipped exercises and the current one. The order is
                 // already in `plan`.
                 restoreSessionLayout()
+                // Sets this session logged and couldn't store.
+                sessionPlanSave.pendingSets = activeGuard.pendingSets
                 // 0) initialize session plans from snapshots
                 initializeSessionPlans()
                 // 0a) overlay persisted session plans (cold resume — takes precedence)
@@ -3059,7 +3099,8 @@ struct ActiveWorkoutView: View {
                 rest.handleLifecycleDidBecomeActive()
                 rest.ensureActivityStartedForSession()
                 rest.syncNow()
-                showRestOverlay = rest.isRunning
+                // Not over the message that a set isn't saved.
+                showRestOverlay = rest.isRunning && sessionPlanSave.pendingSets.isEmpty
 
                 // The duration timer's 1 Hz ticker is suspended while
                 // backgrounded, so `remaining` is stale by exactly the time
@@ -3318,7 +3359,20 @@ struct ActiveWorkoutView: View {
     /// Then, with routine changes pending, the Save Routine Changes sheet is
     /// the confirmation; otherwise the plain Finish / Cancel dialog, unless
     /// Finish Anyway already confirmed it.
-    private func requestFinish() { continueFinish(finishAnyway: false) }
+    private func requestFinish() {
+        guard !hasUnstoredSets(for: .finish) else { return }
+        continueFinish(finishAnyway: false)
+    }
+
+    /// Tries once more to store the sets that are waiting. If they still can't
+    /// be, says so: the record would be missing them.
+    private func hasUnstoredSets(for failure: WorkoutExitFailure) -> Bool {
+        guard !sessionPlanSave.pendingSets.isEmpty else { return false }
+        retryUnsavedChanges()
+        guard !sessionPlanSave.pendingSets.isEmpty else { return false }
+        reportExitFailure(failure, SessionPlanSaveState.UnsavedError())
+        return true
+    }
 
     /// Only decides what to show. Nothing is written before `finishWorkout`.
     private func continueFinish(finishAnyway: Bool) {
@@ -3556,6 +3610,7 @@ struct ActiveWorkoutView: View {
         // the last thing typed before Finish is not in the History record this
         // call produces.
         commitSessionNotes()
+        guard !hasUnstoredSets(for: .finish) else { return }
         // P2.1: if the session plans are unsaved, try once more first, so a
         // Finish that then fails leaves them stored for the resume. A
         // successful Finish clears them by design; Save Routine Changes and
@@ -4131,7 +4186,9 @@ struct ActiveWorkoutView: View {
         unlockExerciseIfUnused(oldExerciseID)
         activeGuard.lockExercises([newEx.id])
 
-        // 6) Remove any existing WorkoutItem for this slot (replaced exercise)
+        // 6) Remove any existing WorkoutItem for this slot (replaced exercise),
+        // and its sets still waiting to be stored.
+        forgetPendingSets(slotID: slotID)
         if let w = workout, let oldItem = itemsByExerciseID[slotID] {
             if let idx = w.items.firstIndex(where: { $0.id == oldItem.id }) {
                 w.items.remove(at: idx)
@@ -4239,6 +4296,7 @@ struct ActiveWorkoutView: View {
         if let wi = itemsByExerciseID[slotID] {
             wi.setLogs.removeAll { $0.indexInExercise == setIndex }
         }
+        forgetPendingSets(slotID: slotID, setIndex: setIndex)
         if loggedByExercise[slotID] != nil {
             loggedByExercise[slotID]?.remove(setIndex)
         }
@@ -4274,110 +4332,136 @@ struct ActiveWorkoutView: View {
 
     // MARK: - Logging
 
+    /// What became of a set the user logged.
+    private enum SetRecord {
+        case saved
+        /// Waiting for a save that works, and shown as such.
+        case notSaved
+        /// Nothing to attach it to: its exercise no longer exists.
+        case notRecorded
+    }
+
+    /// Stores a set just logged or undone, with any that are still waiting, in
+    /// one save. When that fails they all wait (`pendingSets`).
     @discardableResult
+    private func record(_ change: SetChange, for ref: SetRef) -> SetRecord {
+        var sets = sessionPlanSave.pendingSets
+        let hadPending = !sets.isEmpty
+        sets.add(change, to: ref)
+        guard let unrecordable = writeSets(sets) else {
+            setPendingSets(sets)
+            return .notSaved
+        }
+        if hadPending { pendingSetsStored() }
+        return unrecordable.contains(ref) ? .notRecorded : .saved
+    }
+
+    /// Returns the rows that had nothing to belong to, or nil when the save
+    /// failed and nothing changed.
+    private func writeSets(_ sets: PendingSets) -> Set<SetRef>? {
+        guard let workout else { return sets.refs }
+        do {
+            let result = try SetLogWriter.write(
+                sets, to: workout, item: { itemsByExerciseID[$0] }, newItem: newItem(forSlot:),
+                in: ctx)
+            // Matched by `routineSlotID`, the per-slot identity.
+            for (slotID, item) in result.newItems { itemsByExerciseID[slotID] = item }
+            return result.unrecordable
+        } catch {
+            print("[ActiveWorkout] saving a set failed: \(error)")
+            return nil
+        }
+    }
+
+    /// How to make the item of a slot that has none yet. Everything is looked up
+    /// here, nothing while it is made.
+    private func newItem(forSlot slotID: UUID) -> (() -> WorkoutItem)? {
+        guard
+            let planEx = plan.blocks.flatMap(\.exercises).first(where: {
+                $0.routineSlotID == slotID
+            }),
+            let ex = fetchExercise(by: planEx.currentExerciseID)
+        else { return nil }
+        return {
+            let item = WorkoutItem(exercise: ex, setLogs: [])
+            WorkoutItemSnapshotWriter.populate(
+                item, from: planEx,
+                liveSwappedExercise:
+                    planEx.currentExerciseID == planEx.originalExerciseID ? nil : ex,
+                in: ctx)
+            return item
+        }
+    }
+
+    private func forgetPendingSets(slotID: UUID, setIndex: Int? = nil) {
+        var sets = sessionPlanSave.pendingSets
+        guard !sets.isEmpty else { return }
+        sets.forget(slotID: slotID, setIndex: setIndex)
+        setPendingSets(sets)
+    }
+
+    private func setPendingSets(_ sets: PendingSets) {
+        sessionPlanSave.pendingSets = sets
+        activeGuard.pendingSets = sets
+    }
+
+    /// Nothing is waiting any more, so the values kept for a relaunch aren't
+    /// needed. An undone set keeps them: they are what its row shows.
+    private func pendingSetsStored() {
+        for entry in sessionPlanSave.pendingSets.entries where entry.change != .remove {
+            let ref = entry.ref
+            if let drop = ref.dropIndex {
+                dropWeightDraftStore?.clear(slotKey: "\(ref.slotID)_\(ref.setIndex)_\(drop)")
+            } else {
+                parentDraftStore?.clear(slotID: ref.slotID, setIndex: ref.setIndex)
+            }
+        }
+        setPendingSets(PendingSets())
+    }
+
+    private func isUnsaved(slotID: UUID, setIndex: Int, dropIndex: Int? = nil) -> Bool {
+        sessionPlanSave.pendingSets.refs.contains(
+            SetRef(slotID: slotID, setIndex: setIndex, dropIndex: dropIndex))
+    }
+
+    /// Keeps what was typed for a set that couldn't be saved, so an app that is
+    /// closed before a retry works offers the same values again.
+    private func keepValues(_ values: [ParentDraftStore.Field: String], slotID: UUID, setIndex: Int) {
+        parentDraftStore?.persist(slotID: slotID, setIndex: setIndex, values: values)
+    }
+
     private func appendSetLog(
         slotID: UUID,
         setIndex: Int,
         reps: Int,
         weight: Double?,
         kind: SetKind
-    ) -> Bool {
-        guard let workout else { return false }
-
-        // Ensure we have a WorkoutItem for this *slot* — matched by
-        // PlanExercise.routineSlotID (per-slot identity).
-        if itemsByExerciseID[slotID] == nil {
-            guard
-                let planEx = plan.blocks.flatMap(\.exercises).first(where: {
-                    $0.routineSlotID == slotID
-                }),
-                let ex = fetchExercise(by: planEx.currentExerciseID)
-            else { return false }
-
-            let newItem = WorkoutItem(exercise: ex, setLogs: [])
-            populateSnapshotFields(on: newItem, from: planEx)
-            workout.items.append(newItem)
-            itemsByExerciseID[slotID] = newItem
+    ) -> SetRecord {
+        let recorded = record(
+            .log(SetValues(kind: kind, reps: reps, weight: weight)),
+            for: SetRef(slotID: slotID, setIndex: setIndex))
+        if recorded != .notRecorded {
+            setSkipped(false, slotID: slotID)  // doing it is unskipping it
         }
-
-        guard let wi = itemsByExerciseID[slotID] else { return false }
-
-        if let j = wi.setLogs.firstIndex(where: {
-            $0.indexInExercise == setIndex && $0.subIndex == nil
-        }) {
-            wi.setLogs[j].reps = reps
-            wi.setLogs[j].weight = weight
-            wi.setLogs[j].kindRaw = kind.rawValue
-            wi.setLogs[j].timestamp = .now
-        } else {
-            wi.setLogs.append(
-                SetLog(
-                    indexInExercise: setIndex,
-                    kind: kind,
-                    reps: reps,
-                    weight: weight
-                )
-            )
-        }
-        try? ctx.save()
-        setSkipped(false, slotID: slotID)  // doing it is unskipping it
-        return true
+        return recorded
     }
 
     /// - Parameter cardio: optional metrics for a cardio set. Defaults to an
     ///   empty `CardioMetrics`, which **clears** every cardio column — so
     ///   re-logging a set after Undo never leaves a previous attempt's distance
     ///   or heart rate attached, and a timed hold can never acquire one.
-    @discardableResult
     private func appendTimeSetLog(
         slotID: UUID,
         setIndex: Int,
         durationSeconds: Int,
         kind: SetKind,
         cardio: CardioMetrics = CardioMetrics()
-    ) -> Bool {
-        guard let workout else { return false }
-
-        if itemsByExerciseID[slotID] == nil {
-            guard
-                let planEx = plan.blocks.flatMap(\.exercises).first(where: {
-                    $0.routineSlotID == slotID
-                }),
-                let ex = fetchExercise(by: planEx.currentExerciseID)
-            else { return false }
-            let newItem = WorkoutItem(exercise: ex, setLogs: [])
-            populateSnapshotFields(on: newItem, from: planEx)
-            workout.items.append(newItem)
-            itemsByExerciseID[slotID] = newItem
-        }
-
-        guard let wi = itemsByExerciseID[slotID] else { return false }
-
-        if let j = wi.setLogs.firstIndex(where: {
-            $0.indexInExercise == setIndex && $0.subIndex == nil
-        }) {
-            wi.setLogs[j].kindRaw = kind.rawValue
-            wi.setLogs[j].reps = 0
-            wi.setLogs[j].weight = nil
-            wi.setLogs[j].durationSeconds = durationSeconds
-            wi.setLogs[j].timestamp = .now
-            wi.setLogs[j].applyCardioMetrics(cardio)
-        } else {
-            let log = SetLog(
-                indexInExercise: setIndex,
-                kind: kind,
-                reps: 0,
-                weight: nil,
-                restSeconds: nil,
-                timestamp: .now,
-                durationSeconds: durationSeconds
-            )
-            log.applyCardioMetrics(cardio)
-            wi.setLogs.append(log)
-        }
-        try? ctx.save()
-        setSkipped(false, slotID: slotID)
-        return true
+    ) -> SetRecord {
+        let recorded = record(
+            .log(SetValues(kind: kind, durationSeconds: durationSeconds, cardio: cardio)),
+            for: SetRef(slotID: slotID, setIndex: setIndex))
+        if recorded != .notRecorded { setSkipped(false, slotID: slotID) }
+        return recorded
     }
 
     /// `slotID` is the per-slot identity (routineSlotID) for in-memory
@@ -4388,7 +4472,6 @@ struct ActiveWorkoutView: View {
     /// entries that survived migration.
     @discardableResult
     private func undoSetLog(slotID: UUID, exerciseID: UUID, setIndex: Int) -> Bool {
-        guard let wi = itemsByExerciseID[slotID] else { return false }
         // Snapshot the parent SetLog's values into the parent draft BEFORE removing
         // it, so the now-editable field retains those values across force-quit/
         // cold-resume. Without this, a log→undo→force-quit→resume cycle would fall
@@ -4396,7 +4479,8 @@ struct ActiveWorkoutView: View {
         // The same logic applies whether the user logged earlier in this session
         // (where the draft would already match) or in a previous session (where the
         // draft was never written and only the SetLog carried the value).
-        if let log = wi.setLogs.last(where: {
+        // One still waiting to be stored already has its values there.
+        if let log = itemsByExerciseID[slotID]?.setLogs.last(where: {
             $0.indexInExercise == setIndex && $0.subIndex == nil
         }) {
             let repsStr = String(max(0, log.reps))
@@ -4414,16 +4498,9 @@ struct ActiveWorkoutView: View {
                 )
             }
         }
-        // Remove parent set log
-        if let j = wi.setLogs.lastIndex(where: {
-            $0.indexInExercise == setIndex && $0.subIndex == nil
-        }) {
-            wi.setLogs.remove(at: j)
-        }
-        // Cascade: remove all drop sub-logs for this parent set
+        // Remove the parent set log with all its drop sub-logs.
         let loggedSubs = dropsLoggedByExercise[slotID]?[setIndex] ?? []
-        wi.setLogs.removeAll { $0.indexInExercise == setIndex && $0.subIndex != nil }
-        try? ctx.save()
+        record(.remove, for: SetRef(slotID: slotID, setIndex: setIndex))
         // Clear drop UI state for each cascaded sub. Phase 5.2-B: the
         // in-memory dicts use routineSlotID-based keys; defensively also
         // clear the legacy Exercise.id-based on-disk key in case a
@@ -4662,17 +4739,14 @@ struct ActiveWorkoutView: View {
         subIndex: Int,
         dropPercent: Double
     ) -> String {
-        guard let wi = itemsByExerciseID[slotID] else { return "" }
-        let base: Double?
-        if subIndex > 1 {
-            base = wi.setLogs.first(where: {
-                $0.indexInExercise == parentSetIndex && $0.subIndex == subIndex - 1
+        // The previous drop, or for the first one the parent set. One still
+        // waiting to be stored counts as well.
+        let before = SetRef(
+            slotID: slotID, setIndex: parentSetIndex, dropIndex: subIndex > 1 ? subIndex - 1 : nil)
+        let base = sessionPlanSave.pendingSets.values(of: before)?.weight
+            ?? itemsByExerciseID[slotID]?.setLogs.first(where: {
+                $0.indexInExercise == before.setIndex && $0.subIndex == before.dropIndex
             })?.weight
-        } else {
-            base = wi.setLogs.first(where: {
-                $0.indexInExercise == parentSetIndex && $0.subIndex == nil
-            })?.weight
-        }
         guard let b = base, b > 0 else { return "" }
         let raw = b * (1.0 - dropPercent / 100.0)
         return formatWeight(roundWeight(raw))
@@ -4680,53 +4754,22 @@ struct ActiveWorkoutView: View {
 
     /// Appends (or updates) a drop sub-log under `parentSetIndex`.
     /// `slotID` is the per-slot identity (routineSlotID).
-    @discardableResult
     private func appendDropLog(
         slotID: UUID,
         parentSetIndex: Int,
         subIndex: Int,
         reps: Int,
         weight: Double?
-    ) -> Bool {
-        guard let workout else { return false }
-
-        if itemsByExerciseID[slotID] == nil {
-            guard
-                let planEx = plan.blocks.flatMap(\.exercises).first(where: { $0.routineSlotID == slotID }),
-                let ex = fetchExercise(by: planEx.currentExerciseID)
-            else { return false }
-            let newItem = WorkoutItem(exercise: ex, setLogs: [])
-            populateSnapshotFields(on: newItem, from: planEx)
-            workout.items.append(newItem)
-            itemsByExerciseID[slotID] = newItem
-        }
-
-        guard let wi = itemsByExerciseID[slotID] else { return false }
-
-        if let j = wi.setLogs.firstIndex(where: {
-            $0.indexInExercise == parentSetIndex && $0.subIndex == subIndex
-        }) {
-            wi.setLogs[j].reps = reps
-            wi.setLogs[j].weight = weight
-            wi.setLogs[j].timestamp = .now
-        } else {
-            wi.setLogs.append(
-                SetLog(
-                    indexInExercise: parentSetIndex,
-                    kind: .dropset,
-                    reps: reps,
-                    weight: weight,
-                    subIndex: subIndex
-                )
-            )
-        }
-
+    ) -> SetRecord {
+        let recorded = record(
+            .log(SetValues(kind: .dropset, reps: reps, weight: weight)),
+            for: SetRef(slotID: slotID, setIndex: parentSetIndex, dropIndex: subIndex))
+        guard recorded != .notRecorded else { return recorded }
         var drops = dropsLoggedByExercise[slotID, default: [:]]
         drops[parentSetIndex, default: []].insert(subIndex)
         dropsLoggedByExercise[slotID] = drops
-        try? ctx.save()
         setSkipped(false, slotID: slotID)
-        return true
+        return recorded
     }
 
     /// Removes a logged drop sub-log. Intentionally preserves any manual weight override
@@ -4736,18 +4779,10 @@ struct ActiveWorkoutView: View {
     /// `slotID` is the per-slot identity (routineSlotID).
     @discardableResult
     private func undoDropLog(slotID: UUID, parentSetIndex: Int, subIndex: Int) -> Bool {
-        guard let wi = itemsByExerciseID[slotID] else { return false }
-        if let j = wi.setLogs.firstIndex(where: {
-            $0.indexInExercise == parentSetIndex && $0.subIndex == subIndex
-        }) {
-            wi.setLogs.remove(at: j)
-            var drops = dropsLoggedByExercise[slotID, default: [:]]
-            drops[parentSetIndex]?.remove(subIndex)
-            dropsLoggedByExercise[slotID] = drops
-            try? ctx.save()
-            return true
-        }
-        return false
+        guard dropsLoggedByExercise[slotID]?[parentSetIndex]?.remove(subIndex) != nil
+        else { return false }
+        record(.remove, for: SetRef(slotID: slotID, setIndex: parentSetIndex, dropIndex: subIndex))
+        return true
     }
 
     /// Renders drop sub-rows under a working set row when a Dropset technique applies.
@@ -4814,6 +4849,8 @@ struct ActiveWorkoutView: View {
                 DropLogRow(
                     dropNumber: sub,
                     isLogged: isDropLogged,
+                    isUnsaved: isUnsaved(
+                        slotID: slotID, setIndex: parentSetIndex, dropIndex: sub),
                     canLog: canLogDrop,
                     reps: Binding(
                         get: { resolvedDrop.reps },
@@ -4835,9 +4872,19 @@ struct ActiveWorkoutView: View {
                             reps: reps,
                             weight: weight
                         )
-                        dropWeightDraftStore?.clear(slotKey: key)
-                        // Compat: also clear any pre-migration legacy entry.
-                        dropWeightDraftStore?.clear(slotKey: legacyKey)
+                        guard recorded != .notRecorded else {
+                            AppHaptics.play(.actionRejected)
+                            return
+                        }
+                        if recorded == .saved {
+                            dropWeightDraftStore?.clear(slotKey: key)
+                            // Compat: also clear any pre-migration legacy entry.
+                            dropWeightDraftStore?.clear(slotKey: legacyKey)
+                        } else if let weight {
+                            // Only the weight: drop reps have no draft store.
+                            dropWeightDraftStore?.persist(
+                                slotKey: key, value: Units.formatWeight(weight))
+                        }
                         let isFinalDrop = (sub == dropCount)
                         if isFinalDrop {
                             if block.isSuperset {
@@ -4894,7 +4941,7 @@ struct ActiveWorkoutView: View {
                                         // set: undoing that parent is what must
                                         // clear this rest.
                                         setIndex: parentSetIndex)
-                                    showRestOverlay = true
+                                    showRestOverlay = recorded == .saved
                                 } else {
                                     // Round incomplete, last set of workout, or
                                     // no planned rest configured. Clear any
@@ -4938,7 +4985,7 @@ struct ActiveWorkoutView: View {
                                         // set: undoing that parent is what must
                                         // clear this rest.
                                         setIndex: parentSetIndex)
-                                    showRestOverlay = true
+                                    showRestOverlay = recorded == .saved
                                 }
                             }
                         } else {
@@ -4951,10 +4998,11 @@ struct ActiveWorkoutView: View {
                                     seconds: r,
                                     slotID: exercise.routineSlotID,
                                     setIndex: parentSetIndex)
-                                showRestOverlay = true
+                                showRestOverlay = recorded == .saved
                             }
                         }
-                        AppHaptics.play(HapticPolicy.setLogCue(logged: true, didRecord: recorded))
+                        AppHaptics.play(HapticPolicy.setLogCue(
+                            logged: true, didRecord: true, saved: recorded == .saved))
                     },
                     onUndo: {
                         let removed = undoDropLog(

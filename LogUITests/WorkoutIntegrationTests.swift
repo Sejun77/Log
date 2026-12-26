@@ -255,6 +255,124 @@ final class WorkoutIntegrationTests: ActiveWorkoutUITestCase {
         XCTAssertTrue(text("Logged 0/3 sets").waitForExistence(timeout: 10))
     }
 
+    /// A logged set that couldn't be stored says so, in its row and in the
+    /// banner, wherever the user goes; no exit leaves it behind; Retry stores it
+    /// once.
+    func test_aSetThatCannotBeSavedIsShownAndRetried() throws {
+        try start("--ui-test-session-layout")
+        logSet()
+        closeRest(within: 5)
+        try store.rejectWrites("INSERT", on: "ZSETLOG")
+        for _ in 0..<2 { app.swipeUp(velocity: .slow) }
+        app.buttons.matching(NSPredicate(format: "label == 'Log' AND isEnabled == true")).firstMatch.tap()
+
+        let banner = text("Logged sets not saved")
+        XCTAssertTrue(banner.waitForExistence(timeout: 5))
+        XCTAssertFalse(closeRest(), "The rest screen covered the message.")
+        XCTAssertGreaterThan(restSeconds(), 200, "The rest runs all the same.")
+        XCTAssertTrue(notSaved.exists)
+        shot("set not saved")
+        choose("Jump to Exercise")
+        XCTAssertTrue(row("Fixture Bench").label.contains("2/2"))
+        app.navigationBars.buttons["Close"].tap()
+
+        // Elsewhere, back, and through the background.
+        app.buttons["Next"].firstMatch.tap()
+        assertOn("Superset 2 of 3")
+        XCTAssertTrue(banner.exists)
+        app.buttons["Back"].firstMatch.tap()
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(banner.waitForExistence(timeout: 10))
+
+        app.buttons["Retry"].firstMatch.tap()
+        XCTAssertTrue(banner.exists, "Still failing.")
+        endButton.tap()
+        app.buttons["Save & Exit"].firstMatch.tap()
+        XCTAssertTrue(app.alerts["Couldn’t Save Workout"].waitForExistence(timeout: 10))
+        app.alerts.buttons["OK"].tap()
+        choose("Finish Workout")
+        XCTAssertTrue(app.alerts["Couldn’t Finish Workout"].waitForExistence(timeout: 10))
+        shot("finish refused")
+        app.alerts.buttons["OK"].tap()
+        XCTAssertEqual(try store.session(), "1 active")
+        XCTAssertEqual(try store.sets(), ["Fixture Bench working 0 - 10"])
+
+        try store.allowWrites()
+        app.buttons["Retry"].firstMatch.tap()
+        XCTAssertTrue(banner.waitForNonExistence(timeout: 10))
+        XCTAssertFalse(notSaved.exists)
+        shot("set saved after retry")
+        let both = ["Fixture Bench working 0 - 10", "Fixture Bench working 1 - 10"]
+        XCTAssertEqual(try store.sets(), both)
+        XCTAssertEqual(try store.count("ZSETLOG"), 2, "stray copies")
+        XCTAssertEqual(try store.count("ZWORKOUTITEM"), 1, "stray copies")
+
+        choose("Finish Workout")
+        finishAnyway(partial: 0, skipped: 3)
+        XCTAssertTrue(startRow.waitForExistence(timeout: 30))
+        XCTAssertEqual(try store.sets(), both)
+    }
+
+    /// Warm-ups, sets and drops alike; undoing a waiting one forgets it, and
+    /// the next set that saves takes the others along.
+    func test_theNextSetStoresTheWaitingOnes() throws {
+        try start("--ui-test-plan-editor")
+        try store.rejectWrites("INSERT", on: "ZSETLOG")
+        app.cells.containing(.staticText, identifier: "W1").firstMatch.buttons.firstMatch.tap()
+        XCTAssertTrue(text("Logged sets not saved").waitForExistence(timeout: 5))
+        XCTAssertTrue(notSaved.exists)
+        for _ in 0..<3 { tapVisible(app.buttons["Log"].firstMatch) }
+        tapVisible(app.buttons["Log Drop"].firstMatch)
+        shot("warm-up, sets and drop not saved")
+        XCTAssertEqual(try store.count("ZSETLOG"), 0)
+        // The drop's and the third set's Undo are the last two on screen.
+        let undo = app.buttons.matching(identifier: "Undo")
+        undo.element(boundBy: undo.count - 1).tap()
+
+        try store.allowWrites()
+        tapVisible(app.buttons["Log Drop"].firstMatch)
+        XCTAssertTrue(text("Logged sets not saved").waitForNonExistence(timeout: 10))
+        XCTAssertEqual(try savedSets(), [
+            "Fixture Bench warmup -1 - 12", "Fixture Bench working 0 - 10",
+            "Fixture Bench working 1 - 10", "Fixture Bench working 2 - 10", "Fixture Bench dropset 2 1",
+        ])
+        XCTAssertEqual(try store.count("ZSETLOG"), 5)
+        XCTAssertEqual(try store.count("ZWORKOUTITEM"), 1)
+    }
+
+    /// Closed before it could be stored, the set is unlogged again, as the
+    /// banner said, but what was typed for it is still there.
+    func test_aSetLostWithTheAppKeepsItsValues() throws {
+        try start("--ui-test-session-layout")
+        try store.rejectWrites("INSERT", on: "ZSETLOG")
+        let reps = app.textFields["Reps"].firstMatch
+        for _ in 0..<4 where !reps.isHittable { app.swipeUp(velocity: .slow) }
+        reps.tap()
+        reps.typeText(XCUIKeyboardKey.delete.rawValue + XCUIKeyboardKey.delete.rawValue + "7")
+        app.swipeDown(velocity: .slow)
+        let done = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'keyboard' OR label == 'Done'")).firstMatch
+        if done.exists { done.tap() }
+        logSet()
+        XCTAssertTrue(text("Logged sets not saved").waitForExistence(timeout: 5))
+        XCTAssertFalse(closeRest(), "The rest screen covered the message.")
+        XCTAssertEqual(app.textFields["Reps"].firstMatch.value as? String, "7")
+        shot("typed set not saved")
+        try store.allowWrites()
+        relaunch()
+        XCTAssertTrue(text("Logged 0/2 sets").waitForExistence(timeout: 10))
+        XCTAssertFalse(text("Logged sets not saved").exists)
+        XCTAssertEqual(app.textFields["Reps"].firstMatch.value as? String, "7")
+        shot("values after relaunch")
+        logSet()
+        closeRest(within: 5)
+        XCTAssertEqual(try store.sets(), ["Fixture Bench working 0 - 7"])
+    }
+
+    private var notSaved: XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Not saved'")).firstMatch
+    }
+
     /// Finish with routine changes: nothing of either is saved, the workout
     /// goes on, and a second try saves both once.
     func test_aFailedFinishChangesNothingAndCanBeRetried() throws {

@@ -8,6 +8,8 @@ struct DropLogRow: View {
 
     let dropNumber: Int
     let isLogged: Bool
+    /// Logged, but the save failed.
+    var isUnsaved = false
     let canLog: Bool
     @Binding var reps: String
     @Binding var weight: String
@@ -26,9 +28,7 @@ struct DropLogRow: View {
                 Text("Drop \(dropNumber)")
                     .font(.dsBody.weight(.semibold))
                     .foregroundStyle(.secondary)
-                if isLogged {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                }
+                if isLogged { LoggedMark(isUnsaved: isUnsaved) }
                 Spacer()
             }
 

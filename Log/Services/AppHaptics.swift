@@ -117,8 +117,10 @@ enum HapticPolicy {
     }
 
     /// A log / undo is only felt when it actually wrote or removed a SetLog.
-    static func setLogCue(logged: Bool, didRecord: Bool) -> HapticCue? {
+    /// One that couldn't be saved doesn't feel like a success.
+    static func setLogCue(logged: Bool, didRecord: Bool, saved: Bool = true) -> HapticCue? {
         guard didRecord else { return nil }
+        guard saved else { return .actionRejected }
         return logged ? .setLogged : .setUnlogged
     }
 }

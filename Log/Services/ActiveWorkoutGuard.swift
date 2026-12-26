@@ -40,6 +40,10 @@ final class ActiveWorkoutGuard: ObservableObject {
     /// is also `activePlan`'s. Not published: nothing renders it.
     var sessionLayout: SessionLayout?
 
+    /// Logged sets that couldn't be stored yet, so they outlive the screen that
+    /// logged them. Not published: the screen shows its own copy.
+    var pendingSets = PendingSets()
+
     // 🔵 Global session timer (in-memory only)
     @Published var sessionStart: Date?
 
@@ -138,6 +142,7 @@ final class ActiveWorkoutGuard: ObservableObject {
         activeWorkoutID = nil
         unsavedSessionPlans = nil
         sessionLayout = nil
+        pendingSets = PendingSets()
         sessionStart = nil  // 🔵 reset global timer
         inputsCache.removeAll()
         loggedCache.removeAll()
