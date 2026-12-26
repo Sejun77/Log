@@ -5,9 +5,10 @@ import SwiftUI
 /// The three lifecycle failures mean the required save failed and was rolled
 /// back (Save & Exit keeps its pending input instead): the user stays in the
 /// workout and can try again. `routineChangesNotSaved` is different and kept
-/// separate on purpose: the workout **was** finished and saved; only the
-/// selected routine changes were not, and acknowledging the alert completes
-/// the normal finish exit.
+/// separate on purpose: the workout **was** finished and saved, but the routine
+/// no longer had what the selected changes apply to (a failed save fails the
+/// whole finish instead, P8). Acknowledging the alert completes the normal
+/// finish exit.
 enum WorkoutExitFailure: Equatable {
     case saveAndExit
     case discard

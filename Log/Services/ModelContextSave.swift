@@ -2,7 +2,7 @@ import Foundation
 import SwiftData
 
 /// One all-or-nothing write on the shared main `ModelContext`, for the
-/// workout lifecycle exits and `RoutineTemplateUpdate.apply`.
+/// workout lifecycle exits, with the routine changes saved at Finish.
 ///
 /// `ModelContext.rollback()` discards **every** pending change in the context,
 /// not only the caller's. So `atomically` first saves whatever is already

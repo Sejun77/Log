@@ -642,16 +642,18 @@ final class SessionPlanEditingTests: SwiftDataTestHarness {
         assertLiveMatchesEffective(s)
     }
 
-    // MARK: - Save Routine Changes (unchanged until P8)
+    // MARK: - Save Routine Changes (P8)
 
-    func testSaveRoutineChangesStillOffersOnlyTheQuickFields() throws {
+    func testSaveRoutineChangesOffersEveryKindOfPlanEdit() throws {
         var s = try start(strength)
-        try s.edit { $0.warmupSteps = [] }
         func request() throws -> RoutineTemplateUpdate.SlotRequest {
             try XCTUnwrap(routineTemplateRequests(
                 exercises: [s.exercise], sessionPlans: s.sessions).first)
         }
-        XCTAssertFalse(try request().hasPlanEdits, "a warm-up edit is session-only for now")
+        XCTAssertFalse(try request().hasPlanEdits)
+        try s.edit { $0.warmupSteps = [] }
+        XCTAssertTrue(try request().hasPlanEdits)
+        XCTAssertEqual(try request().changedSections, [.warmups])
 
         try s.edit {
             $0.effortModeRaw = EffortMode.progression.rawValue
@@ -660,16 +662,11 @@ final class SessionPlanEditingTests: SwiftDataTestHarness {
             $0.rirStart = 3
             $0.rirEnd = 1
         }
-        XCTAssertFalse(try request().hasPlanEdits, "half an effort change is never offered")
-
         s.session.sets = 4
-        let offered = try request()
-        XCTAssertTrue(offered.hasPlanEdits)
-        let written = SlotPlanBundle.overlaying(
-            try XCTUnwrap(offered.sessionPlan), over: offered.sessionBaseline, onto: strength)
-        var expected = strength
-        expected.sets = 4
-        XCTAssertEqual(written, expected)
+        XCTAssertEqual(try request().changedSections, [.warmups, .effort, .setsAndTargets])
+        XCTAssertEqual(
+            try request().merged(onto: strength, sections: Set(RoutinePlanSection.allCases)),
+            s.effective, "everything chosen gives the final plan")
     }
 
     // MARK: - Copy

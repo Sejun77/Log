@@ -189,6 +189,19 @@ final class SessionLayoutUITests: ActiveWorkoutUITestCase {
         XCTAssertTrue(text("Logged 0/2 sets").waitForExistence(timeout: 10))
     }
 
+    /// Saving the chosen changes finishes the workout and updates the routine.
+    func test_saveSelectedChangesFinishesAndUpdatesTheRoutine() {
+        editBenchToThreeSets()
+        choose("Finish Workout")
+        finishAnyway(partial: 0, skipped: 4)
+        XCTAssertTrue(app.navigationBars["Save Routine Changes"].waitForExistence(timeout: 10))
+        app.buttons["Save Selected Changes"].firstMatch.tap()
+        XCTAssertTrue(startRow.waitForExistence(timeout: 30), "The workout didn't finish.")
+        startWorkout()
+        XCTAssertTrue(text("Logged 0/3 sets").waitForExistence(timeout: 10))
+        shot("next workout with the saved sets")
+    }
+
     /// Nothing left to do: the old dialog, without the alert.
     func test_completedWorkoutFinishesWithoutTheAlert() {
         logSet(making: "Logged 1/2 sets")

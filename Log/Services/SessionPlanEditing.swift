@@ -538,27 +538,4 @@ extension SessionPrescription {
         }
         return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
-
-    // MARK: Save Routine Changes
-
-    /// The session plan Save Routine Changes may offer (until P8 it writes
-    /// only the quick fields).
-    ///
-    /// Changing to, from or within a progression or per-set targets in the full
-    /// editor also changes the single RIR/RPE. Writing only that half would
-    /// leave the routine with a mixed effort target, so it is held back.
-    static func routineOffer(_ session: SessionPlan?, for exercise: PlanExercise) -> SessionPlan? {
-        guard var plan = session, let edited = plan.editedPlan?.prescription else { return session }
-        let base = SlotPlanBundle.switchTimePlan(of: exercise)
-        func perSet(_ p: AlternativePrescriptionPayload) -> Bool {
-            let mode = WorkoutEffortTargetResolver.effortMode(for: effortFields(of: p))
-            return mode == .progression || mode == .custom
-        }
-        if perSet(base) || perSet(edited) {
-            let baseline = SlotPlanBundle.sessionBaseline(of: exercise)
-            plan.rir = baseline.rir
-            plan.rpe = baseline.rpe
-        }
-        return plan
-    }
 }

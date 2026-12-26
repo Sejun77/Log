@@ -60,6 +60,8 @@ class ActiveSessionTestCase: SwiftDataTestHarness {
 
     func start() throws -> Session {
         let routine = routine()
+        // As in the app: a slot's identifier is only permanent once saved.
+        try context.save()
         var plan = StartWorkoutFromRoutineView.makePlan(from: routine)
         var sessions: [UUID: SessionPlan] = [:]
         for ex in plan.blocks.flatMap(\.exercises) {
