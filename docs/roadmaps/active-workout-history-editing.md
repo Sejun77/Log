@@ -1,6 +1,6 @@
 # Log — Active Workout and History Editing Roadmap
 
-**Status:** P0 and P0.1 merged into `main` (merge `57e171f`), P1 merged (merge `c14d786`), 2026-12-24; P2 and P2.1 merged (merge `68a3cb0`), 2026-12-24. P3 merged (merge `57124e9`), 2026-12-24. **Milestone 1 complete.** P4 merged (merge `e442c36`), 2026-12-25. P5 merged (merge `bafe468`), 2026-12-25. P6 merged (merge `5800841`), 2026-12-25. P7 merged (merge `32e2189`), 2026-12-26. P8 merged (merge `dc1e067`), 2026-12-26. **Milestone 2 implementation complete**, integration verified in the Simulator 2026-12-26 on `feature/m2-integration-verification` (two bugs fixed, not merged). Nothing from Milestones 1 or 2 is installed on a device. Milestone 3 not started.  
+**Status:** P0 and P0.1 merged into `main` (merge `57e171f`), P1 merged (merge `c14d786`), 2026-12-24; P2 and P2.1 merged (merge `68a3cb0`), 2026-12-24. P3 merged (merge `57124e9`), 2026-12-24. **Milestone 1 complete.** P4 merged (merge `e442c36`), 2026-12-25. P5 merged (merge `bafe468`), 2026-12-25. P6 merged (merge `5800841`), 2026-12-25. P7 merged (merge `32e2189`), 2026-12-26. P8 merged (merge `dc1e067`), 2026-12-26. **Milestone 2 complete and integration verified in the Simulator**, 2026-12-26 (merge `e6b425a`, four defects fixed). Nothing from Milestones 1 or 2 is installed on a device. Milestone 3 not started.  
 **Last consolidated:** 2026-12-24  
 **Source:** User-approved product decisions and Claude's read-only architecture audit.  
 **Purpose:** Durable source of truth for implementation, independent of chat context.
@@ -102,7 +102,7 @@ Checklist values indicate completion only when implementation and appropriate ve
 - [x] **P2 — Full session plan persistence:** Full payload in session JSON (backward-compatible) survives cold resume; reconcile quick editor and complete plan.
 - [x] **P3 — Finish → History correctness:** Write final session prescription, group order, set sequence and exercise completion state; create zero-set skipped/untouched items at Finish; handle every finish path, and preserve legacy analytics/prefill semantics.
 
-### Milestone 2 — Active Workout flexibility (implementation complete, integration verified in the Simulator, 2026-12-26)
+### Milestone 2 — Active Workout flexibility (complete, integration verified in the Simulator, 2026-12-26, merge `e6b425a`)
 
 - [x] **P4 — Full in-session prescription editor:** Reuse complete scratch editor; Keep/Reset behavior; set count validation; routine remains unchanged.
 - [x] **P5 — Session jump/reorder/skip:** Supersets indivisible; identity-based selection; rest timer unaffected by navigation; cold resume preserves layout; Finish accessible from any position.
@@ -540,6 +540,8 @@ Checklist values indicate completion only when implementation and appropriate ve
   - Not installed on a device.
 
 ### Milestone 2 integration notes (2026-12-26)
+
+- **Merge:** `feature/m2-integration-verification` merged into `main` with `--no-ff` as `e6b425a` (base `0d18e8b`) and pushed 2026-12-26. The merged tree is identical to the tested `a2a8e19`, so tests were not re-run. It holds four fixes: opening the workout after a relaunch (`e525b51`), a switched exercise's sets after a relaunch (`2e78fd9`), sets that fail to save (`80c36ba`), and disconnected set records (`0233fe3`). The last two have their own notes below.
 
 Simulator only (iPhone 17 / iOS 26.5, disposable devices). No schema change and no failure-injection code in the app.
 
